@@ -1,0 +1,353 @@
+package engines
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/Permify/permify/internal/config"
+	"github.com/Permify/permify/internal/factories"
+	"github.com/Permify/permify/internal/invoke"
+	"github.com/Permify/permify/internal/storage"
+	"github.com/Permify/permify/pkg/database"
+	base "github.com/Permify/permify/pkg/pb/base/v1"
+	"github.com/Permify/permify/pkg/tuple"
+)
+
+// These specs cover the availability finding in SECUR-27: Expand and LookupSubject recurse with no
+// depth limit and no cycle check, so one request over a self-referential relation grows memory until
+// the process is OOM-killed.
+//
+// A naive reproduction would OOM the test runner itself, so the data reader is wrapped in a circuit
+// breaker. After recursionReadBudget relationship reads every further read fails, which unwinds the
+// runaway recursion. A bounded engine never gets close to the budget, so a tripped breaker means the
+// engine did not stop on its own.
+
+// recursionReadBudget is far above what a bounded traversal of these small graphs needs.
+const recursionReadBudget = 10_000
+
+var errRecursionBreakerTripped = errors.New("test circuit breaker: relationship read budget exhausted")
+
+// recursionBreakerReader wraps a DataReader, counts relationship reads and fails every read once
+// the budget is exhausted. An optional per-read delay slows the recursion so a cancel can be observed.
+type recursionBreakerReader struct {
+	storage.DataReader
+	budget  int64
+	delay   time.Duration
+	reads   atomic.Int64
+	tripped atomic.Bool
+}
+
+func (r *recursionBreakerReader) QueryRelationships(ctx context.Context, tenantID string, filter *base.TupleFilter, snap string, pagination database.CursorPagination) (*database.TupleIterator, error) {
+	if r.tripped.Load() {
+		return nil, errRecursionBreakerTripped
+	}
+	if r.reads.Add(1) > r.budget {
+		r.tripped.Store(true)
+		return nil, errRecursionBreakerTripped
+	}
+	if r.delay > 0 {
+		time.Sleep(r.delay)
+	}
+	return r.DataReader.QueryRelationships(ctx, tenantID, filter, snap, pagination)
+}
+
+const recursiveGroupSchema = `
+entity user {}
+
+entity group {
+	relation member @user @group#member
+	permission is_member = member
+}
+`
+
+type recursionHarness struct {
+	invoker *invoke.DirectInvoker
+	reader  *recursionBreakerReader
+}
+
+// newRecursionHarness builds a memory-backed invoker wired with Check, Expand and Lookup engines
+// that all read through the circuit breaker, then writes the given stored relationships.
+func newRecursionHarness(delay time.Duration, relationships ...string) recursionHarness {
+	db, err := factories.DatabaseFactory(config.Database{Engine: "memory"})
+	Expect(err).ShouldNot(HaveOccurred())
+
+	conf, err := newSchema(recursiveGroupSchema)
+	Expect(err).ShouldNot(HaveOccurred())
+	Expect(factories.SchemaWriterFactory(db).WriteSchema(context.Background(), conf)).Should(Succeed())
+
+	schemaReader := factories.SchemaReaderFactory(db)
+	reader := &recursionBreakerReader{
+		DataReader: factories.DataReaderFactory(db),
+		budget:     recursionReadBudget,
+		delay:      delay,
+	}
+
+	if len(relationships) > 0 {
+		var tuples []*base.Tuple
+		for _, relationship := range relationships {
+			t, err := tuple.Tuple(relationship)
+			Expect(err).ShouldNot(HaveOccurred())
+			tuples = append(tuples, t)
+		}
+		_, err = factories.DataWriterFactory(db).Write(context.Background(), "t1", database.NewTupleCollection(tuples...), database.NewAttributeCollection())
+		Expect(err).ShouldNot(HaveOccurred())
+	}
+
+	checkEngine := NewCheckEngine(schemaReader, reader)
+	expandEngine := NewExpandEngine(schemaReader, reader)
+	lookupEngine := NewLookupEngine(checkEngine, schemaReader, reader)
+	invoker := invoke.NewDirectInvoker(schemaReader, reader, checkEngine, expandEngine, lookupEngine, nil)
+	checkEngine.SetInvoker(invoker)
+
+	h := recursionHarness{invoker: invoker, reader: reader}
+	// Unwind any recursion still running when the spec ends so it can't affect later specs.
+	DeferCleanup(func() { reader.tripped.Store(true) })
+	return h
+}
+
+// expectBounded asserts the engine stopped on its own: the breaker never tripped and the call
+// didn't run until the context deadline. The call may succeed or return an engine error
+// (e.g. ERROR_CODE_DEPTH_NOT_ENOUGH); both count as bounded.
+func (h recursionHarness) expectBounded(err error) {
+	Expect(h.reader.tripped.Load()).To(BeFalse(),
+		"engine recursed past %d relationship reads without stopping (no depth limit / cycle check)", recursionReadBudget)
+	if err != nil {
+		Expect(err.Error()).NotTo(Equal(base.ErrorCode_ERROR_CODE_CANCELLED.String()),
+			"engine did not finish before the context deadline")
+	}
+}
+
+func contextualTuples(relationships ...string) *base.Context {
+	ctx := &base.Context{}
+	for _, relationship := range relationships {
+		t, err := tuple.Tuple(relationship)
+		Expect(err).ShouldNot(HaveOccurred())
+		ctx.Tuples = append(ctx.Tuples, t)
+	}
+	return ctx
+}
+
+func expandGroup(h recursionHarness, id string, c *base.Context) (*base.PermissionExpandResponse, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return h.invoker.Expand(ctx, &base.PermissionExpandRequest{
+		TenantId:   "t1",
+		Entity:     &base.Entity{Type: "group", Id: id},
+		Permission: "member",
+		Metadata:   &base.PermissionExpandRequestMetadata{},
+		Context:    c,
+	})
+}
+
+func lookupGroupUsers(h recursionHarness, id string, c *base.Context) (*base.PermissionLookupSubjectResponse, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return h.invoker.LookupSubject(ctx, &base.PermissionLookupSubjectRequest{
+		TenantId:         "t1",
+		Entity:           &base.Entity{Type: "group", Id: id},
+		Permission:       "member",
+		SubjectReference: &base.RelationReference{Type: "user"},
+		Metadata:         &base.PermissionLookupSubjectRequestMetadata{Depth: 20},
+		Context:          c,
+		PageSize:         50,
+	})
+}
+
+// countSubjectInExpandTree counts how many leaves of the expand tree contain the given subject.
+func countSubjectInExpandTree(node *base.Expand, subjectType, subjectID string) int {
+	if node == nil {
+		return 0
+	}
+	count := 0
+	for _, s := range node.GetLeaf().GetSubjects().GetSubjects() {
+		if s.GetType() == subjectType && s.GetId() == subjectID && s.GetRelation() == "" {
+			count++
+		}
+	}
+	for _, child := range node.GetExpand().GetChildren() {
+		count += countSubjectInExpandTree(child, subjectType, subjectID)
+	}
+	return count
+}
+
+// expectReadsStopAfterCancel cancels the request shortly after it starts and asserts that no more
+// relationship reads happen once a grace period has passed.
+func expectReadsStopAfterCancel(h recursionHarness, call func(ctx context.Context)) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call(ctx)
+	}()
+
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	Eventually(done, 5*time.Second).Should(BeClosed(), "call did not return after cancel")
+
+	// Give in-flight reads time to drain, then check that the read count stays flat.
+	time.Sleep(300 * time.Millisecond)
+	before := h.reader.reads.Load()
+	time.Sleep(500 * time.Millisecond)
+	after := h.reader.reads.Load()
+
+	Expect(after).To(Equal(before),
+		"relationship reads continued after cancel (%d more in 500ms); the recursion is still running in the background", after-before)
+}
+
+var _ = Describe("recursion-bounds", func() {
+	selfReferentialContextualTuple := "group:ctx1#member@group:ctx1#member"
+
+	twoNodeContextualCycle := []string{
+		"group:ctx1#member@group:ctx2#member",
+		"group:ctx2#member@group:ctx1#member",
+	}
+
+	storedTwoNodeCycle := []string{
+		"group:a1#member@group:b1#member",
+		"group:b1#member@group:a1#member",
+	}
+
+	// Every group lists both other groups as members, so each level fans out to two subjects.
+	storedMultiMemberCycle := []string{
+		"group:g1#member@group:g2#member",
+		"group:g1#member@group:g3#member",
+		"group:g2#member@group:g1#member",
+		"group:g2#member@group:g3#member",
+		"group:g3#member@group:g1#member",
+		"group:g3#member@group:g2#member",
+		"group:g1#member@user:1",
+		"group:g2#member@user:2",
+	}
+
+	// Diamond with no cycle: top -> {left, right} -> shared -> user:1.
+	sharedSubtreeNoCycle := []string{
+		"group:top#member@group:left#member",
+		"group:top#member@group:right#member",
+		"group:left#member@group:shared#member",
+		"group:right#member@group:shared#member",
+		"group:left#member@user:2",
+		"group:shared#member@user:1",
+	}
+
+	Context("Check baseline", func() {
+		It("stops at its depth limit on a self-referential contextual tuple", func() {
+			h := newRecursionHarness(0)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+
+			_, err := h.invoker.Check(ctx, &base.PermissionCheckRequest{
+				TenantId:   "t1",
+				Entity:     &base.Entity{Type: "group", Id: "ctx1"},
+				Permission: "is_member",
+				Subject:    &base.Subject{Type: "user", Id: "1"},
+				Metadata:   &base.PermissionCheckRequestMetadata{Depth: 20},
+				Context:    contextualTuples(selfReferentialContextualTuple),
+			})
+			Expect(err).To(MatchError(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String()))
+			h.expectBounded(err)
+		})
+	})
+
+	Context("Expand", func() {
+		It("terminates on a self-referential contextual tuple (ticket request 1)", func() {
+			h := newRecursionHarness(0)
+			_, err := expandGroup(h, "ctx1", contextualTuples(selfReferentialContextualTuple))
+			h.expectBounded(err)
+		})
+
+		It("terminates on a stored two-node cycle (ticket request 2)", func() {
+			h := newRecursionHarness(0, storedTwoNodeCycle...)
+			_, err := expandGroup(h, "a1", nil)
+			h.expectBounded(err)
+		})
+
+		It("terminates on two contextual tuples that form a two-node cycle", func() {
+			h := newRecursionHarness(0)
+			_, err := expandGroup(h, "ctx1", contextualTuples(twoNodeContextualCycle...))
+			h.expectBounded(err)
+		})
+
+		It("terminates on a stored cycle with two members per level", func() {
+			h := newRecursionHarness(0, storedMultiMemberCycle...)
+			_, err := expandGroup(h, "g1", nil)
+			h.expectBounded(err)
+		})
+
+		It("still fully expands a shared subtree with no cycle", func() {
+			h := newRecursionHarness(0, sharedSubtreeNoCycle...)
+			resp, err := expandGroup(h, "top", nil)
+			h.expectBounded(err)
+			Expect(err).ShouldNot(HaveOccurred())
+			// "shared" is reached through both "left" and "right", and must be expanded under each.
+			Expect(countSubjectInExpandTree(resp.GetTree(), "user", "1")).To(Equal(2))
+			Expect(countSubjectInExpandTree(resp.GetTree(), "user", "2")).To(Equal(1))
+		})
+
+		It("stops recursing after the client cancels (memory backend)", func() {
+			h := newRecursionHarness(time.Millisecond)
+			expectReadsStopAfterCancel(h, func(ctx context.Context) {
+				_, _ = h.invoker.Expand(ctx, &base.PermissionExpandRequest{
+					TenantId:   "t1",
+					Entity:     &base.Entity{Type: "group", Id: "ctx1"},
+					Permission: "member",
+					Metadata:   &base.PermissionExpandRequestMetadata{},
+					Context:    contextualTuples(selfReferentialContextualTuple),
+				})
+			})
+		})
+	})
+
+	Context("LookupSubject", func() {
+		It("terminates on a self-referential contextual tuple with depth 20 (ticket request 3)", func() {
+			h := newRecursionHarness(0)
+			_, err := lookupGroupUsers(h, "ctx1", contextualTuples(selfReferentialContextualTuple))
+			h.expectBounded(err)
+		})
+
+		It("terminates on a stored two-node cycle", func() {
+			h := newRecursionHarness(0, storedTwoNodeCycle...)
+			_, err := lookupGroupUsers(h, "a1", nil)
+			h.expectBounded(err)
+		})
+
+		It("terminates on two contextual tuples that form a two-node cycle", func() {
+			h := newRecursionHarness(0)
+			_, err := lookupGroupUsers(h, "ctx1", contextualTuples(twoNodeContextualCycle...))
+			h.expectBounded(err)
+		})
+
+		It("terminates on a stored cycle with two members per level", func() {
+			h := newRecursionHarness(0, storedMultiMemberCycle...)
+			_, err := lookupGroupUsers(h, "g1", nil)
+			h.expectBounded(err)
+		})
+
+		It("still returns every subject through a shared subtree with no cycle", func() {
+			h := newRecursionHarness(0, sharedSubtreeNoCycle...)
+			resp, err := lookupGroupUsers(h, "top", nil)
+			h.expectBounded(err)
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(resp.GetSubjectIds()).To(ConsistOf("1", "2"))
+		})
+
+		It("stops recursing after the client cancels (memory backend)", func() {
+			h := newRecursionHarness(time.Millisecond)
+			expectReadsStopAfterCancel(h, func(ctx context.Context) {
+				_, _ = h.invoker.LookupSubject(ctx, &base.PermissionLookupSubjectRequest{
+					TenantId:         "t1",
+					Entity:           &base.Entity{Type: "group", Id: "ctx1"},
+					Permission:       "member",
+					SubjectReference: &base.RelationReference{Type: "user"},
+					Metadata:         &base.PermissionLookupSubjectRequestMetadata{Depth: 20},
+					Context:          contextualTuples(selfReferentialContextualTuple),
+					PageSize:         50,
+				})
+			})
+		})
+	})
+})
