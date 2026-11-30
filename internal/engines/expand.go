@@ -22,16 +22,24 @@ type ExpandEngine struct {
 	schemaReader storage.SchemaReader
 	// relationshipReader is responsible for reading relationship information
 	dataReader storage.DataReader
+	// maxTraversalNodes is the maximum number of nodes one request may visit; 0 means no limit
+	maxTraversalNodes int
 }
 
 // NewExpandEngine - This function creates a new instance of ExpandEngine by taking a SchemaReader and a RelationshipReader as
 // parameters and returning a pointer to the created instance. The SchemaReader is used to read schema definitions, while the
 // RelationshipReader is used to read relationship definitions.
-func NewExpandEngine(sr storage.SchemaReader, rr storage.DataReader) *ExpandEngine {
-	return &ExpandEngine{
+func NewExpandEngine(sr storage.SchemaReader, rr storage.DataReader, opts ...ExpandOption) *ExpandEngine {
+	engine := &ExpandEngine{
 		schemaReader: sr,
 		dataReader:   rr,
 	}
+
+	for _, opt := range opts {
+		opt(engine)
+	}
+
+	return engine
 }
 
 // Expand - This is the Run function of the ExpandEngine type, which takes a context, a PermissionExpandRequest,
@@ -88,6 +96,14 @@ func (engine *ExpandEngine) expand(ctx context.Context, request *base.Permission
 		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String()))
 	}
 	request = withDecreasedExpandDepth(request)
+
+	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
+	// how many nodes it may visit.
+	var withinLimit bool
+	ctx, withinLimit = consumeTraversalNode(ctx, expandTraversalCountKey, engine.maxTraversalNodes)
+	if !withinLimit {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+	}
 
 	var fn ExpandFunction // Declare an ExpandFunction variable.
 

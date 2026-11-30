@@ -28,6 +28,8 @@ type SubjectFilter struct {
 	dataReader storage.DataReader
 	// concurrencyLimit is the maximum number of concurrent permission checks allowed
 	concurrencyLimit int
+	// maxTraversalNodes is the maximum number of nodes one request may visit; 0 means no limit
+	maxTraversalNodes int
 }
 
 func NewSubjectFilter(schemaReader storage.SchemaReader, dataReader storage.DataReader, opts ...SubjectFilterOption) *SubjectFilter {
@@ -77,6 +79,14 @@ func (engine *SubjectFilter) SubjectFilter(ctx context.Context, request *base.Pe
 		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String())
 	}
 	request = withDecreasedLookupSubjectDepth(request)
+
+	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
+	// how many nodes it may visit.
+	var withinLimit bool
+	ctx, withinLimit = consumeTraversalNode(ctx, subjectFilterTraversalCountKey, engine.maxTraversalNodes)
+	if !withinLimit {
+		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String())
+	}
 
 	// ReadEntityDefinition method of the SchemaReader interface is used to retrieve the entity's schema definition.
 	// GetTenantId, GetType and GetSchemaVersion methods are used to provide necessary arguments to ReadEntityDefinition.

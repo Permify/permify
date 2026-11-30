@@ -3,6 +3,7 @@ package engines
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -73,6 +74,12 @@ type recursionHarness struct {
 // newRecursionHarness builds a memory-backed invoker wired with Check, Expand and Lookup engines
 // that all read through the circuit breaker, then writes the given stored relationships.
 func newRecursionHarness(delay time.Duration, relationships ...string) recursionHarness {
+	return newRecursionHarnessWithLimit(0, delay, relationships...)
+}
+
+// newRecursionHarnessWithLimit is newRecursionHarness with a per-request traversal node limit on
+// the Expand and LookupSubject engines. 0 turns the limit off.
+func newRecursionHarnessWithLimit(maxTraversalNodes int, delay time.Duration, relationships ...string) recursionHarness {
 	db, err := factories.DatabaseFactory(config.Database{Engine: "memory"})
 	Expect(err).ShouldNot(HaveOccurred())
 
@@ -99,8 +106,8 @@ func newRecursionHarness(delay time.Duration, relationships ...string) recursion
 	}
 
 	checkEngine := NewCheckEngine(schemaReader, reader)
-	expandEngine := NewExpandEngine(schemaReader, reader)
-	lookupEngine := NewLookupEngine(checkEngine, schemaReader, reader)
+	expandEngine := NewExpandEngine(schemaReader, reader, ExpandMaxTraversalNodes(maxTraversalNodes))
+	lookupEngine := NewLookupEngine(checkEngine, schemaReader, reader, LookupMaxTraversalNodes(maxTraversalNodes))
 	invoker := invoke.NewDirectInvoker(schemaReader, reader, checkEngine, expandEngine, lookupEngine, nil)
 	checkEngine.SetInvoker(invoker)
 
@@ -198,6 +205,32 @@ func expectReadsStopAfterCancel(h recursionHarness, call func(ctx context.Contex
 	Expect(after).To(Equal(before),
 		"relationship reads continued after cancel (%d more in 500ms); the recursion is still running in the background", after-before)
 }
+
+// wideAcyclicLattice returns levels of two groups each, where every group has both groups of the
+// next level as members and the last level has user:1. There is no cycle and the depth is small,
+// but the number of paths from l0a doubles with each level (about 2^levels nodes in total).
+func wideAcyclicLattice(levels int) []string {
+	var relationships []string
+	for i := 0; i < levels; i++ {
+		for _, from := range []string{"a", "b"} {
+			for _, to := range []string{"a", "b"} {
+				relationships = append(relationships, fmt.Sprintf("group:l%d%s#member@group:l%d%s#member", i, from, i+1, to))
+			}
+		}
+	}
+	relationships = append(relationships,
+		fmt.Sprintf("group:l%da#member@user:1", levels),
+		fmt.Sprintf("group:l%db#member@user:1", levels),
+	)
+	return relationships
+}
+
+// latticeLevels makes the lattice visit far more nodes than the read budget allows, while staying
+// within the depth of 20 that the request helpers send.
+const latticeLevels = 14
+
+// testMaxTraversalNodes is well above what the small graphs need and well below the lattice size.
+const testMaxTraversalNodes = 1_000
 
 var _ = Describe("recursion-bounds", func() {
 	selfReferentialContextualTuple := "group:ctx1#member@group:ctx1#member"
@@ -348,6 +381,55 @@ var _ = Describe("recursion-bounds", func() {
 					PageSize:         50,
 				})
 			})
+		})
+	})
+
+	Context("Traversal node limit", func() {
+		It("with a limit of 0, lets a wide acyclic graph run past the read budget", func() {
+			// Documents what turning the limit off means: depth and the cycle check alone do not bound
+			// this graph.
+			h := newRecursionHarness(0, wideAcyclicLattice(latticeLevels)...)
+			_, _ = expandGroup(h, "l0a", nil)
+			Expect(h.reader.tripped.Load()).To(BeTrue())
+		})
+
+		It("stops Expand on a wide acyclic graph", func() {
+			h := newRecursionHarnessWithLimit(testMaxTraversalNodes, 0, wideAcyclicLattice(latticeLevels)...)
+			_, err := expandGroup(h, "l0a", nil)
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		})
+
+		It("stops LookupSubject on a wide acyclic graph", func() {
+			h := newRecursionHarnessWithLimit(testMaxTraversalNodes, 0, wideAcyclicLattice(latticeLevels)...)
+			_, err := lookupGroupUsers(h, "l0a", nil)
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		})
+
+		It("lets Expand finish a graph that fits within the limit", func() {
+			h := newRecursionHarnessWithLimit(testMaxTraversalNodes, 0, wideAcyclicLattice(3)...)
+			resp, err := expandGroup(h, "l0a", nil)
+			h.expectBounded(err)
+			Expect(err).ShouldNot(HaveOccurred())
+			// 2^3 paths from l0a down to the last level, each ending in user:1.
+			Expect(countSubjectInExpandTree(resp.GetTree(), "user", "1")).To(Equal(8))
+		})
+
+		It("lets LookupSubject finish a graph that fits within the limit", func() {
+			h := newRecursionHarnessWithLimit(testMaxTraversalNodes, 0, wideAcyclicLattice(3)...)
+			resp, err := lookupGroupUsers(h, "l0a", nil)
+			h.expectBounded(err)
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(resp.GetSubjectIds()).To(ConsistOf("1"))
+		})
+
+		It("counts the whole request, not one branch", func() {
+			// The lattice of 10 levels visits about 2^11 nodes in total but at most 11 on any one
+			// path, so only a counter shared across branches can stop it at a limit of 1,000.
+			h := newRecursionHarnessWithLimit(testMaxTraversalNodes, 0, wideAcyclicLattice(10)...)
+			_, err := expandGroup(h, "l0a", nil)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
 		})
 	})
 })
