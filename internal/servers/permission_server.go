@@ -14,6 +14,7 @@ import (
 	"github.com/Permify/permify/internal"
 	"github.com/Permify/permify/internal/invoke"
 	v1 "github.com/Permify/permify/pkg/pb/base/v1"
+	"github.com/Permify/permify/pkg/tuple"
 )
 
 // PermissionServer - Structure for Permission Server
@@ -34,6 +35,13 @@ func NewPermissionServer(i invoke.Invoker) *PermissionServer {
 func (r *PermissionServer) Check(ctx context.Context, request *v1.PermissionCheckRequest) (*v1.PermissionCheckResponse, error) {
 	ctx, span := internal.Tracer.Start(ctx, "permissions.check")
 	defer span.End()
+
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return nil, status.Error(GetStatus(err), err.Error())
+	}
 
 	response, err := r.invoker.Check(ctx, request)
 	if err != nil {
@@ -62,6 +70,13 @@ func (r *PermissionServer) BulkCheck(ctx context.Context, request *v1.Permission
 		span.RecordError(err)
 		span.SetStatus(otelCodes.Error, err.Error())
 		return nil, err
+	}
+
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return nil, status.Error(GetStatus(err), err.Error())
 	}
 
 	checkItems := request.GetItems()
@@ -189,6 +204,13 @@ func (r *PermissionServer) Expand(ctx context.Context, request *v1.PermissionExp
 	ctx, span := internal.Tracer.Start(ctx, "permissions.expand")
 	defer span.End()
 
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return nil, status.Error(GetStatus(err), err.Error())
+	}
+
 	response, err := r.invoker.Expand(ctx, request)
 	if err != nil {
 		span.RecordError(err)
@@ -204,6 +226,13 @@ func (r *PermissionServer) Expand(ctx context.Context, request *v1.PermissionExp
 func (r *PermissionServer) LookupEntity(ctx context.Context, request *v1.PermissionLookupEntityRequest) (*v1.PermissionLookupEntityResponse, error) {
 	ctx, span := internal.Tracer.Start(ctx, "permissions.lookup-entity")
 	defer span.End()
+
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return nil, status.Error(GetStatus(err), err.Error())
+	}
 
 	response, err := r.invoker.LookupEntity(ctx, request)
 	if err != nil {
@@ -221,6 +250,13 @@ func (r *PermissionServer) LookupEntityStream(request *v1.PermissionLookupEntity
 	ctx, span := internal.Tracer.Start(server.Context(), "permissions.lookup-entity-stream")
 	defer span.End()
 
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return status.Error(GetStatus(err), err.Error())
+	}
+
 	err := r.invoker.LookupEntityStream(ctx, request, server)
 	if err != nil {
 		span.RecordError(err)
@@ -236,6 +272,13 @@ func (r *PermissionServer) LookupEntityStream(request *v1.PermissionLookupEntity
 func (r *PermissionServer) LookupSubject(ctx context.Context, request *v1.PermissionLookupSubjectRequest) (*v1.PermissionLookupSubjectResponse, error) {
 	ctx, span := internal.Tracer.Start(ctx, "permissions.lookup-subject")
 	defer span.End()
+
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return nil, status.Error(GetStatus(err), err.Error())
+	}
 
 	response, err := r.invoker.LookupSubject(ctx, request)
 	if err != nil {
@@ -253,6 +296,13 @@ func (r *PermissionServer) SubjectPermission(ctx context.Context, request *v1.Pe
 	ctx, span := internal.Tracer.Start(ctx, "permissions.subject-permission")
 	defer span.End()
 
+	// Reject contextual tuples that point at themselves, the same rule the write API applies.
+	if err := validateContextualTuples(request.GetContext()); err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelCodes.Error, err.Error())
+		return nil, status.Error(GetStatus(err), err.Error())
+	}
+
 	response, err := r.invoker.SubjectPermission(ctx, request)
 	if err != nil {
 		span.RecordError(err)
@@ -262,4 +312,17 @@ func (r *PermissionServer) SubjectPermission(ctx context.Context, request *v1.Pe
 	}
 
 	return response, nil
+}
+
+// validateContextualTuples rejects a contextual tuple whose entity and subject are the same
+// entity#relation. The write API already refuses such tuples, so they can never be stored; this
+// applies the same rule to tuples sent with a permission request, where a self-reference would
+// otherwise only be caught by the engines' cycle check.
+func validateContextualTuples(c *v1.Context) error {
+	for _, t := range c.GetTuples() {
+		if tuple.IsEntityAndSubjectEquals(t) {
+			return errors.New(v1.ErrorCode_ERROR_CODE_ENTITY_AND_SUBJECT_CANNOT_BE_EQUAL.String())
+		}
+	}
+	return nil
 }
