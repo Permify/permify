@@ -222,7 +222,7 @@ func validPermissionCheckRequest() *v1.PermissionCheckRequest {
 func validPermissionExpandRequest() *v1.PermissionExpandRequest {
 	return &v1.PermissionExpandRequest{
 		TenantId:   "tenant-1",
-		Metadata:   &v1.PermissionExpandRequestMetadata{SchemaVersion: "schema-1", SnapToken: "snap-1"},
+		Metadata:   &v1.PermissionExpandRequestMetadata{SchemaVersion: "schema-1", SnapToken: "snap-1", Depth: 3},
 		Entity:     testEntity(),
 		Permission: "view",
 	}

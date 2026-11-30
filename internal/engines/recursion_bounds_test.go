@@ -139,7 +139,7 @@ func expandGroup(h recursionHarness, id string, c *base.Context) (*base.Permissi
 		TenantId:   "t1",
 		Entity:     &base.Entity{Type: "group", Id: id},
 		Permission: "member",
-		Metadata:   &base.PermissionExpandRequestMetadata{},
+		Metadata:   &base.PermissionExpandRequestMetadata{Depth: 20},
 		Context:    c,
 	})
 }
@@ -295,7 +295,7 @@ var _ = Describe("recursion-bounds", func() {
 					TenantId:   "t1",
 					Entity:     &base.Entity{Type: "group", Id: "ctx1"},
 					Permission: "member",
-					Metadata:   &base.PermissionExpandRequestMetadata{},
+					Metadata:   &base.PermissionExpandRequestMetadata{Depth: 20},
 					Context:    contextualTuples(selfReferentialContextualTuple),
 				})
 			})

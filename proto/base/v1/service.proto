@@ -994,6 +994,13 @@ message PermissionExpandRequestMetadata {
     json_name = "snap_token",
     (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {description: "The snap token to avoid stale cache, see more details on [Snap Tokens](../../operations/snap-tokens)."}
   ];
+
+  // Depth of the expand, must be greater than or equal to 3.
+  int32 depth = 3 [
+    json_name = "depth",
+    (buf.validate.field).int32.gte = 3,
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {description: "Query limit when if recursive database queries got in loop."}
+  ];
 }
 
 // PermissionExpandResponse is the response message for the Expand method in the Permission service.

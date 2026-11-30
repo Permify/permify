@@ -3357,6 +3357,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -3458,6 +3459,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -3566,6 +3568,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -3664,6 +3667,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -3764,6 +3768,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -3864,6 +3869,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -3969,6 +3975,7 @@ entity ccc {
 						Metadata: &base.PermissionLookupSubjectRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         100,
 						},
 					})
 
@@ -4084,6 +4091,7 @@ entity ccc {
 							Metadata: &base.PermissionLookupSubjectRequestMetadata{
 								SnapToken:     token.NewNoopToken().Encode().String(),
 								SchemaVersion: "",
+								Depth:         100,
 							},
 							ContinuousToken: ct,
 							PageSize:        5,
@@ -4219,6 +4227,7 @@ entity ccc {
 							Metadata: &base.PermissionLookupSubjectRequestMetadata{
 								SnapToken:     token.NewNoopToken().Encode().String(),
 								SchemaVersion: "",
+								Depth:         100,
 							},
 							ContinuousToken: ct,
 							PageSize:        5,
@@ -4722,6 +4731,7 @@ entity ccc {
 							Metadata: &base.PermissionLookupSubjectRequestMetadata{
 								SnapToken:     token.NewNoopToken().Encode().String(),
 								SchemaVersion: "",
+								Depth:         100,
 							},
 							ContinuousToken: ct,
 							PageSize:        2,
@@ -4905,6 +4915,7 @@ entity group_perms {
 							Metadata: &base.PermissionLookupSubjectRequestMetadata{
 								SnapToken:     token.NewNoopToken().Encode().String(),
 								SchemaVersion: "",
+								Depth:         100,
 							},
 							ContinuousToken: ct,
 							PageSize:        2,
@@ -5074,6 +5085,7 @@ entity group_perms {
 				Metadata: &base.PermissionLookupSubjectRequestMetadata{
 					SnapToken:     token.NewNoopToken().Encode().String(),
 					SchemaVersion: "",
+					Depth:         100,
 				},
 			}
 

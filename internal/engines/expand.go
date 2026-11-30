@@ -70,6 +70,25 @@ type ExpandCombiner func(ctx context.Context, entity *base.Entity, permission st
 // 'expand' is a method of ExpandEngine which takes a context and a PermissionExpandRequest,
 // and returns an ExpandResponse. This function is the main entry point for expanding permissions.
 func (engine *ExpandEngine) expand(ctx context.Context, request *base.PermissionExpandRequest) ExpandResponse {
+	// Stop as soon as the request is cancelled so that no further levels are started.
+	if ctx.Err() != nil {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String()))
+	}
+
+	// If this entity#permission is already on the current path, the data is cyclic. Return an empty
+	// leaf instead of following the cycle again.
+	var onPath bool
+	ctx, onPath = enterRecursionPath(ctx, expandPathKey, request.GetEntity(), request.GetPermission())
+	if onPath {
+		return expandCycleResponse(request)
+	}
+
+	// Every level consumes one unit of depth, the same way Check does.
+	if request.GetMetadata().GetDepth() < 0 {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String()))
+	}
+	request = withDecreasedExpandDepth(request)
+
 	var fn ExpandFunction // Declare an ExpandFunction variable.
 
 	// Read entity definition based on the entity type in the request.
@@ -882,6 +901,47 @@ func expandExclusion(
 func expandFail(err error) ExpandFunction {
 	return func(ctx context.Context, expandChan chan<- ExpandResponse) {
 		expandChan <- expandFailResponse(err)
+	}
+}
+
+// withDecreasedExpandDepth returns a shallow copy of the request whose metadata has one less unit
+// of depth. Child requests copy their metadata from this request, so the decrease carries down the
+// traversal. The original request is not modified because sibling branches share it.
+func withDecreasedExpandDepth(request *base.PermissionExpandRequest) *base.PermissionExpandRequest {
+	metadata := request.GetMetadata().CloneVT()
+	if metadata == nil {
+		metadata = &base.PermissionExpandRequestMetadata{}
+	}
+	metadata.Depth--
+	return &base.PermissionExpandRequest{
+		TenantId:   request.GetTenantId(),
+		Metadata:   metadata,
+		Entity:     request.GetEntity(),
+		Permission: request.GetPermission(),
+		Context:    request.GetContext(),
+		Arguments:  request.GetArguments(),
+	}
+}
+
+// expandCycleResponse returns an empty leaf for an entity#permission that is already being expanded
+// higher up on the current path. The parent node still lists the userset as a subject, so the tree
+// shows where the cycle is without following it again.
+func expandCycleResponse(request *base.PermissionExpandRequest) ExpandResponse {
+	return ExpandResponse{
+		Response: &base.PermissionExpandResponse{
+			Tree: &base.Expand{
+				Entity:     request.GetEntity(),
+				Permission: request.GetPermission(),
+				Arguments:  request.GetArguments(),
+				Node: &base.Expand_Leaf{
+					Leaf: &base.ExpandLeaf{
+						Type: &base.ExpandLeaf_Subjects{
+							Subjects: &base.Subjects{},
+						},
+					},
+				},
+			},
+		},
 	}
 }
 

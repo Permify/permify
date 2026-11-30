@@ -578,7 +578,9 @@ type PermissionExpandRequestMetadata struct {
 	// Version of the schema.
 	SchemaVersion string `protobuf:"bytes,1,opt,name=schema_version,proto3" json:"schema_version,omitempty"`
 	// Token associated with the snap.
-	SnapToken     string `protobuf:"bytes,2,opt,name=snap_token,proto3" json:"snap_token,omitempty"`
+	SnapToken string `protobuf:"bytes,2,opt,name=snap_token,proto3" json:"snap_token,omitempty"`
+	// Depth of the expand, must be greater than or equal to 3.
+	Depth         int32 `protobuf:"varint,3,opt,name=depth,proto3" json:"depth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,6 +627,13 @@ func (x *PermissionExpandRequestMetadata) GetSnapToken() string {
 		return x.SnapToken
 	}
 	return ""
+}
+
+func (x *PermissionExpandRequestMetadata) GetDepth() int32 {
+	if x != nil {
+		return x.Depth
+	}
+	return 0
 }
 
 // PermissionExpandResponse is the response message for the Expand method in the Permission service.
@@ -3943,12 +3952,13 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"permission\x18\x04 \x01(\tB\x1d\xbaH\x1a\xd8\x01\x01r\x15(@2\x11^[a-zA-Z_]{1,64}$R\n" +
 	"permission\x12*\n" +
 	"\acontext\x18\x05 \x01(\v2\x10.base.v1.ContextR\acontext\x12/\n" +
-	"\targuments\x18\x06 \x03(\v2\x11.base.v1.ArgumentR\targuments\"\xd6\x01\n" +
+	"\targuments\x18\x06 \x03(\v2\x11.base.v1.ArgumentR\targuments\"\xb5\x02\n" +
 	"\x1fPermissionExpandRequestMetadata\x12&\n" +
 	"\x0eschema_version\x18\x01 \x01(\tR\x0eschema_version\x12\x8a\x01\n" +
 	"\n" +
 	"snap_token\x18\x02 \x01(\tBj\x92Ag2eThe snap token to avoid stale cache, see more details on [Snap Tokens](../../operations/snap-tokens).R\n" +
-	"snap_token\"?\n" +
+	"snap_token\x12]\n" +
+	"\x05depth\x18\x03 \x01(\x05BG\x92A=2;Query limit when if recursive database queries got in loop.\xbaH\x04\x1a\x02(\x03R\x05depth\"?\n" +
 	"\x18PermissionExpandResponse\x12#\n" +
 	"\x04tree\x18\x01 \x01(\v2\x0f.base.v1.ExpandR\x04tree\"\xeb\x06\n" +
 	"\x1dPermissionLookupEntityRequest\x12\xa7\x02\n" +

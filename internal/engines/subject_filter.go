@@ -59,6 +59,25 @@ type SubjectFilterCombiner func(ctx context.Context, functions []SubjectFilterFu
 // It takes a context and a pointer to a PermissionSubjectFilterRequest
 // and returns a pointer to a PermissionSubjectFilterResponse and an error.
 func (engine *SubjectFilter) SubjectFilter(ctx context.Context, request *base.PermissionLookupSubjectRequest) (response []string, err error) {
+	// Stop as soon as the request is cancelled so that no further levels are started.
+	if ctx.Err() != nil {
+		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String())
+	}
+
+	// If this entity#permission is already on the current path, the data is cyclic. Following the
+	// cycle again can only find subjects that the path is already collecting, so contribute nothing.
+	var onPath bool
+	ctx, onPath = enterRecursionPath(ctx, subjectFilterPathKey, request.GetEntity(), request.GetPermission())
+	if onPath {
+		return subjectFilterEmpty(), nil
+	}
+
+	// Every level consumes one unit of depth, the same way Check does.
+	if request.GetMetadata().GetDepth() < 0 {
+		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String())
+	}
+	request = withDecreasedLookupSubjectDepth(request)
+
 	// ReadEntityDefinition method of the SchemaReader interface is used to retrieve the entity's schema definition.
 	// GetTenantId, GetType and GetSchemaVersion methods are used to provide necessary arguments to ReadEntityDefinition.
 	var en *base.EntityDefinition
@@ -971,6 +990,28 @@ func subjectFiltersRun(ctx context.Context, functions []SubjectFilterFunction, d
 	return func() {
 		wg.Wait()
 		close(cl)
+	}
+}
+
+// withDecreasedLookupSubjectDepth returns a shallow copy of the request whose metadata has one less
+// unit of depth. Child requests copy their metadata from this request, so the decrease carries down
+// the traversal. The original request is not modified because sibling branches share it.
+func withDecreasedLookupSubjectDepth(request *base.PermissionLookupSubjectRequest) *base.PermissionLookupSubjectRequest {
+	metadata := request.GetMetadata().CloneVT()
+	if metadata == nil {
+		metadata = &base.PermissionLookupSubjectRequestMetadata{}
+	}
+	metadata.Depth--
+	return &base.PermissionLookupSubjectRequest{
+		TenantId:         request.GetTenantId(),
+		Metadata:         metadata,
+		Entity:           request.GetEntity(),
+		Permission:       request.GetPermission(),
+		SubjectReference: request.GetSubjectReference(),
+		Context:          request.GetContext(),
+		Arguments:        request.GetArguments(),
+		PageSize:         request.GetPageSize(),
+		ContinuousToken:  request.GetContinuousToken(),
 	}
 }
 
