@@ -66,11 +66,16 @@ func (engine *SubjectFilter) SubjectFilter(ctx context.Context, request *base.Pe
 		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String())
 	}
 
-	// If this entity#permission is already on the current path, the data is cyclic. Following the
-	// cycle again can only find subjects that the path is already collecting, so contribute nothing.
+	// This entity#permission is already on the path, so the data is cyclic. On a positive branch the
+	// cycle can only re-find subjects already being collected, so prune to empty. On a branch an
+	// exclusion subtracts, pruning to empty would under-subtract and leak excluded subjects, so fail
+	// with DEPTH_NOT_ENOUGH instead (the error Check also returns on cyclic data).
 	var onPath bool
 	ctx, onPath = enterRecursionPath(ctx, subjectFilterPathKey, request.GetEntity(), request.GetPermission())
 	if onPath {
+		if cycleIsError(ctx) {
+			return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String())
+		}
 		return subjectFilterEmpty(), nil
 	}
 
@@ -869,8 +874,9 @@ func subjectFilterExclusion(ctx context.Context, functions []SubjectFilterFuncti
 		wg.Done()
 	}()
 
-	// Run the rest of the lookup functions in parallel
-	clean := subjectFiltersRun(cancelCtx, functions[1:], decisionChan, limit-1)
+	// The rest build the subtracted set, so a cycle on any of them must fail (withCycleIsError)
+	// rather than silently subtract less. functions[0], the base set, keeps the incoming context.
+	clean := subjectFiltersRun(withCycleIsError(cancelCtx), functions[1:], decisionChan, limit-1)
 
 	// Ensure resources are cleaned up properly
 	defer func() {

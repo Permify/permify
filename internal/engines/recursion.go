@@ -44,6 +44,22 @@ func enterRecursionPath(ctx context.Context, key recursionPathKey, entity *base.
 	return context.WithValue(ctx, key, &recursionPath{node: node, parent: parent}), false
 }
 
+// cycleIsErrorKey marks a branch whose result an exclusion subtracts (the right side of a "not"): a
+// cycle there must fail rather than prune to empty, which would under-subtract and leak excluded subjects.
+type cycleIsErrorKey struct{}
+
+// withCycleIsError marks ctx so a cycle on this branch returns an error instead of an empty result.
+// It only ever sets the flag, so a branch already under an exclusion stays marked as it recurses.
+func withCycleIsError(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cycleIsErrorKey{}, true)
+}
+
+// cycleIsError reports whether a cycle on the current branch must be treated as an error.
+func cycleIsError(ctx context.Context) bool {
+	v, _ := ctx.Value(cycleIsErrorKey{}).(bool)
+	return v
+}
+
 // consumeTraversalNode counts one more visited node against the request's limit and reports
 // whether the limit still holds. The first call of a request stores a counter in the returned
 // context; every branch below it, including parallel ones, shares that counter. A limit of 0 or

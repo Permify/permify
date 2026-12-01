@@ -765,6 +765,31 @@ var _ = Describe("DataReader", func() {
 			}
 		})
 
+		It("stops a scan cancelled while the filter is rejecting every row", func() {
+			// These filters match no stored row, so the scan rejects every row and never reaches the
+			// loop body. Cancellation must still be caught on the rejected-row advances, not missed
+			// until the scan runs to the end and returns a clean empty result.
+			writeRows()
+
+			rejectAllTuples := &base.TupleFilter{
+				Entity:  &base.EntityFilter{Type: "organization"},
+				Subject: &base.SubjectFilter{Type: "user", Ids: []string{"nobody"}},
+			}
+			ctx := &cancelAfterChecks{Context: context.Background()}
+			ctx.remaining.Store(3) // entry check, two rejected rows, then cancelled
+			_, err := dataReader.QueryRelationships(ctx, "t1", rejectAllTuples, "", database.NewCursorPagination())
+			Expect(err).Should(MatchError(cancelled))
+
+			rejectAllAttrs := &base.AttributeFilter{
+				Entity:     &base.EntityFilter{Type: "organization"},
+				Attributes: []string{"nonexistent"},
+			}
+			ctx = &cancelAfterChecks{Context: context.Background()}
+			ctx.remaining.Store(3)
+			_, err = dataReader.QueryAttributes(ctx, "t1", rejectAllAttrs, "", database.NewCursorPagination())
+			Expect(err).Should(MatchError(cancelled))
+		})
+
 		It("still reads normally with a live context", func() {
 			writeRows()
 			for name, read := range reads {

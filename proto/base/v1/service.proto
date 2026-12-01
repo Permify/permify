@@ -999,7 +999,7 @@ message PermissionExpandRequestMetadata {
   int32 depth = 3 [
     json_name = "depth",
     (buf.validate.field).int32.gte = 3,
-    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {description: "Query limit when if recursive database queries got in loop."}
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {description: "Maximum depth the expand may traverse. Must be at least 3; a request that needs more depth returns ERROR_CODE_DEPTH_NOT_ENOUGH."}
   ];
 }
 

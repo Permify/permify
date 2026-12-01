@@ -2647,7 +2647,7 @@
         "depth": {
           "type": "integer",
           "format": "int32",
-          "description": "Query limit when if recursive database queries got in loop."
+          "description": "Maximum depth the expand may traverse. Must be at least 3; a request that needs more depth returns ERROR_CODE_DEPTH_NOT_ENOUGH."
         }
       },
       "description": "PermissionExpandRequestMetadata metadata for the PermissionExpandRequest."
