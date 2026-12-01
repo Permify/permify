@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -691,4 +692,98 @@ var _ = Describe("DataReader", func() {
 			Expect(ct.String()).ShouldNot(Equal(""))
 		})
 	})
+
+	Context("Cancellation", func() {
+		cancelled := base.ErrorCode_ERROR_CODE_CANCELLED.String()
+		relationFilter := &base.TupleFilter{Entity: &base.EntityFilter{Type: "organization"}}
+		attributeFilter := &base.AttributeFilter{Entity: &base.EntityFilter{Type: "organization"}}
+		userReference := &base.RelationReference{Type: "user"}
+
+		// Writes enough rows that every scan below runs more than one iteration.
+		writeRows := func() {
+			var tuples []*base.Tuple
+			var attributes []*base.Attribute
+			for i := 0; i < 5; i++ {
+				tup, err := tuple.Tuple(fmt.Sprintf("organization:organization-%d#admin@user:user-%d", i, i))
+				Expect(err).ShouldNot(HaveOccurred())
+				tuples = append(tuples, tup)
+
+				attr, err := attribute.Attribute(fmt.Sprintf("organization:organization-%d$public|boolean:true", i))
+				Expect(err).ShouldNot(HaveOccurred())
+				attributes = append(attributes, attr)
+			}
+			_, err := dataWriter.Write(context.Background(), "t1", database.NewTupleCollection(tuples...), database.NewAttributeCollection(attributes...))
+			Expect(err).ShouldNot(HaveOccurred())
+		}
+
+		// Each read runs one reader method with the given context and returns its error.
+		reads := map[string]func(ctx context.Context) error{
+			"QueryRelationships": func(ctx context.Context) error {
+				_, err := dataReader.QueryRelationships(ctx, "t1", relationFilter, "", database.NewCursorPagination())
+				return err
+			},
+			"ReadRelationships": func(ctx context.Context) error {
+				_, _, err := dataReader.ReadRelationships(ctx, "t1", relationFilter, "", database.NewPagination(database.Size(10), database.Token("")))
+				return err
+			},
+			"QueryAttributes": func(ctx context.Context) error {
+				_, err := dataReader.QueryAttributes(ctx, "t1", attributeFilter, "", database.NewCursorPagination())
+				return err
+			},
+			"ReadAttributes": func(ctx context.Context) error {
+				_, _, err := dataReader.ReadAttributes(ctx, "t1", attributeFilter, "", database.NewPagination(database.Size(10), database.Token("")))
+				return err
+			},
+			"QueryUniqueSubjectReferences": func(ctx context.Context) error {
+				_, _, err := dataReader.QueryUniqueSubjectReferences(ctx, "t1", userReference, []string{}, "", database.NewPagination(database.Size(10), database.Token("")))
+				return err
+			},
+		}
+
+		It("returns CANCELLED from every read when the context is already cancelled", func() {
+			writeRows()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			for name, read := range reads {
+				Expect(read(ctx)).Should(MatchError(cancelled), name)
+			}
+			_, err := dataReader.QuerySingleAttribute(ctx, "t1", &base.AttributeFilter{
+				Entity:     &base.EntityFilter{Type: "organization", Ids: []string{"organization-1"}},
+				Attributes: []string{"public"},
+			}, "")
+			Expect(err).Should(MatchError(cancelled))
+		})
+
+		It("stops a scan when the context is cancelled part way through", func() {
+			writeRows()
+			for name, read := range reads {
+				// Passes the check before the read and on the first row, then reports cancelled.
+				ctx := &cancelAfterChecks{Context: context.Background()}
+				ctx.remaining.Store(2)
+				Expect(read(ctx)).Should(MatchError(cancelled), name)
+			}
+		})
+
+		It("still reads normally with a live context", func() {
+			writeRows()
+			for name, read := range reads {
+				Expect(read(context.Background())).Should(Succeed(), name)
+			}
+		})
+	})
 })
+
+// cancelAfterChecks is a context that reports itself as live for a set number of Err calls and as
+// cancelled after that, so a test can cancel a read part way through a scan without relying on timing.
+type cancelAfterChecks struct {
+	context.Context
+	remaining atomic.Int64
+}
+
+func (c *cancelAfterChecks) Err() error {
+	if c.remaining.Add(-1) < 0 {
+		return context.Canceled
+	}
+	return nil
+}

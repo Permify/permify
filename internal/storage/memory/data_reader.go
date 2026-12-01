@@ -34,7 +34,12 @@ func NewDataReader(database *db.Memory) *DataReader {
 }
 
 // QueryRelationships queries the database for relationships based on the provided filter.
-func (r *DataReader) QueryRelationships(_ context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.CursorPagination) (it *database.TupleIterator, err error) {
+func (r *DataReader) QueryRelationships(ctx context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.CursorPagination) (it *database.TupleIterator, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -63,6 +68,10 @@ func (r *DataReader) QueryRelationships(_ context.Context, tenantID string, filt
 	tup := make([]storage.RelationTuple, 0, 10)
 	fit := memdb.NewFilterIterator(result, utils.FilterRelationTuplesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
+		// A cancel must stop a long scan, not just the next read.
+		if err = readCancelled(ctx); err != nil {
+			return nil, err
+		}
 		t, ok := obj.(storage.RelationTuple)
 		if !ok {
 			return nil, errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
@@ -113,7 +122,12 @@ func (r *DataReader) QueryRelationships(_ context.Context, tenantID string, filt
 }
 
 // ReadRelationships reads relationships from the database taking into account the pagination.
-func (r *DataReader) ReadRelationships(_ context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.Pagination) (collection *database.TupleCollection, ct database.EncodedContinuousToken, err error) {
+func (r *DataReader) ReadRelationships(ctx context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.Pagination) (collection *database.TupleCollection, ct database.EncodedContinuousToken, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -143,6 +157,10 @@ func (r *DataReader) ReadRelationships(_ context.Context, tenantID string, filte
 	tup := make([]storage.RelationTuple, 0, 10)
 	fit := memdb.NewFilterIterator(result, utils.FilterRelationTuplesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
+		// A cancel must stop a long scan, not just the next read.
+		if err = readCancelled(ctx); err != nil {
+			return nil, database.NewNoopContinuousToken().Encode(), err
+		}
 		t, ok := obj.(storage.RelationTuple)
 		if !ok {
 			return nil, database.NewNoopContinuousToken().Encode(), errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
@@ -169,7 +187,12 @@ func (r *DataReader) ReadRelationships(_ context.Context, tenantID string, filte
 }
 
 // QuerySingleAttribute queries the database for a single attribute based on the provided filter.
-func (r *DataReader) QuerySingleAttribute(_ context.Context, tenantID string, filter *base.AttributeFilter, _ string) (attribute *base.Attribute, err error) {
+func (r *DataReader) QuerySingleAttribute(ctx context.Context, tenantID string, filter *base.AttributeFilter, _ string) (attribute *base.Attribute, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -198,7 +221,12 @@ func (r *DataReader) QuerySingleAttribute(_ context.Context, tenantID string, fi
 }
 
 // QueryAttributes queries the database for attributes based on the provided filter.
-func (r *DataReader) QueryAttributes(_ context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.CursorPagination) (iterator *database.AttributeIterator, err error) {
+func (r *DataReader) QueryAttributes(ctx context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.CursorPagination) (iterator *database.AttributeIterator, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -227,6 +255,10 @@ func (r *DataReader) QueryAttributes(_ context.Context, tenantID string, filter 
 	attr := make([]storage.Attribute, 0, 10)
 	fit := memdb.NewFilterIterator(result, utils.FilterAttributesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
+		// A cancel must stop a long scan, not just the next read.
+		if err = readCancelled(ctx); err != nil {
+			return nil, err
+		}
 		t, ok := obj.(storage.Attribute)
 		if !ok {
 			return nil, errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
@@ -271,7 +303,12 @@ func (r *DataReader) QueryAttributes(_ context.Context, tenantID string, filter 
 }
 
 // ReadAttributes reads attributes from the database taking into account the pagination.
-func (r *DataReader) ReadAttributes(_ context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.Pagination) (collection *database.AttributeCollection, ct database.EncodedContinuousToken, err error) {
+func (r *DataReader) ReadAttributes(ctx context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.Pagination) (collection *database.AttributeCollection, ct database.EncodedContinuousToken, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -302,6 +339,10 @@ func (r *DataReader) ReadAttributes(_ context.Context, tenantID string, filter *
 	attr := make([]storage.Attribute, 0, 10)
 	fit := memdb.NewFilterIterator(result, utils.FilterAttributesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
+		// A cancel must stop a long scan, not just the next read.
+		if err = readCancelled(ctx); err != nil {
+			return nil, database.NewNoopContinuousToken().Encode(), err
+		}
 		a, ok := obj.(storage.Attribute)
 		if !ok {
 			return nil, database.NewNoopContinuousToken().Encode(), errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
@@ -328,7 +369,12 @@ func (r *DataReader) ReadAttributes(_ context.Context, tenantID string, filter *
 }
 
 // QueryUniqueSubjectReferences is a function that searches for unique subject references in a given database.
-func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID string, subjectReference *base.RelationReference, excluded []string, _ string, pagination database.Pagination) (ids []string, _ database.EncodedContinuousToken, err error) {
+func (r *DataReader) QueryUniqueSubjectReferences(ctx context.Context, tenantID string, subjectReference *base.RelationReference, excluded []string, _ string, pagination database.Pagination) (ids []string, _ database.EncodedContinuousToken, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -358,6 +404,10 @@ func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID st
 		},
 	}))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
+		// A cancel must stop a long scan, not just the next read.
+		if err = readCancelled(ctx); err != nil {
+			return nil, database.NewNoopContinuousToken().Encode(), err
+		}
 		t, ok := obj.(storage.RelationTuple)
 		if !ok {
 			return nil, database.NewNoopContinuousToken().Encode(), errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
@@ -399,4 +449,13 @@ func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID st
 // HeadSnapshot - Reads the latest version of the snapshot from the repository.
 func (r *DataReader) HeadSnapshot(_ context.Context, _ string) (token.SnapToken, error) {
 	return snapshot.NewToken(time.Now()), nil
+}
+
+// readCancelled returns ERROR_CODE_CANCELLED once ctx is cancelled or past its deadline, the same
+// error the Postgres reader returns, and nil otherwise.
+func readCancelled(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String())
+	}
+	return nil
 }
