@@ -7,15 +7,14 @@
 package basev1
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	_ "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -4205,7 +4204,7 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"\x10continuous_token\x18\x02 \x01(\tR\x10continuous_token\"k\n" +
 	"\x12TenantListResponse\x12)\n" +
 	"\atenants\x18\x01 \x03(\v2\x0f.base.v1.TenantR\atenants\x12*\n" +
-	"\x10continuous_token\x18\x02 \x01(\tR\x10continuous_token2\xafN\n" +
+	"\x10continuous_token\x18\x02 \x01(\tR\x10continuous_token2\xe6N\n" +
 	"\n" +
 	"Permission\x12\xe8\r\n" +
 	"\x05Check\x12\x1f.base.v1.PermissionCheckRequest\x1a .base.v1.PermissionCheckResponse\"\x9b\r\x92A\xe3\f\n" +
@@ -4297,23 +4296,24 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"}'\x82\xd3\xe4\x93\x02.:\x01*\")/v1/tenants/{tenant_id}/permissions/check\x12\x99\x02\n" +
 	"\tBulkCheck\x12#.base.v1.PermissionBulkCheckRequest\x1a$.base.v1.PermissionBulkCheckResponse\"\xc0\x01\x92A\x83\x01\n" +
 	"\n" +
-	"Permission\x12\x0ebulk check api\x1aMCheck multiple permissions in a single request. Maximum 100 requests allowed.*\x16permissions.bulk-check\x82\xd3\xe4\x93\x023:\x01*\"./v1/tenants/{tenant_id}/permissions/bulk-check\x12\xb4\t\n" +
-	"\x06Expand\x12 .base.v1.PermissionExpandRequest\x1a!.base.v1.PermissionExpandResponse\"\xe4\b\x92A\xab\b\n" +
+	"Permission\x12\x0ebulk check api\x1aMCheck multiple permissions in a single request. Maximum 100 requests allowed.*\x16permissions.bulk-check\x82\xd3\xe4\x93\x023:\x01*\"./v1/tenants/{tenant_id}/permissions/bulk-check\x12\xeb\t\n" +
+	"\x06Expand\x12 .base.v1.PermissionExpandRequest\x1a!.base.v1.PermissionExpandResponse\"\x9b\t\x92A\xe2\b\n" +
 	"\n" +
 	"Permission\x12\n" +
-	"expand api*\x12permissions.expandj\xfc\a\n" +
-	"\rx-codeSamples\x12\xea\a2\xe7\a\n" +
-	"\xee\x02*\xeb\x02\n" +
+	"expand api*\x12permissions.expandj\xb3\b\n" +
+	"\rx-codeSamples\x12\xa1\b2\x9e\b\n" +
+	"\x81\x03*\xfe\x02\n" +
 	"\r\n" +
 	"\x05label\x12\x04\x1a\x02go\n" +
 	"\f\n" +
 	"\x04lang\x12\x04\x1a\x02go\n" +
-	"\xcb\x02\n" +
-	"\x06source\x12\xc0\x02\x1a\xbd\x02cr, err := client.Permission.Expand(context.Background(), &v1.PermissionExpandRequest{\n" +
+	"\xde\x02\n" +
+	"\x06source\x12\xd3\x02\x1a\xd0\x02cr, err := client.Permission.Expand(context.Background(), &v1.PermissionExpandRequest{\n" +
 	"    TenantId: \"t1\",\n" +
 	"    Metadata: &v1.PermissionExpandRequestMetadata{\n" +
 	"        SnapToken: \"\",\n" +
 	"        SchemaVersion: \"\",\n" +
+	"        Depth: 20,\n" +
 	"    },\n" +
 	"    Entity: &v1.Entity{\n" +
 	"        Type: \"repository\",\n" +
@@ -4321,18 +4321,19 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"    },\n" +
 	"    Permission: \"push\",\n" +
 	"})\n" +
-	"\x8d\x02*\x8a\x02\n" +
+	"\xa0\x02*\x9d\x02\n" +
 	"\x0f\n" +
 	"\x05label\x12\x06\x1a\x04node\n" +
 	"\x14\n" +
 	"\x04lang\x12\f\x1a\n" +
 	"javascript\n" +
-	"\xe0\x01\n" +
-	"\x06source\x12\xd5\x01\x1a\xd2\x01client.permission.expand({\n" +
+	"\xf3\x01\n" +
+	"\x06source\x12\xe8\x01\x1a\xe5\x01client.permission.expand({\n" +
 	"    tenantId: \"t1\",\n" +
 	"    metadata: {\n" +
 	"        snapToken: \"\",\n" +
-	"        schemaVersion: \"\"\n" +
+	"        schemaVersion: \"\",\n" +
+	"        depth: 20\n" +
 	"    },\n" +
 	"    entity: {\n" +
 	"        type: \"repository\",\n" +
@@ -4340,18 +4341,19 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"    },\n" +
 	"    permission: \"push\",\n" +
 	"})\n" +
-	"\xe3\x02*\xe0\x02\n" +
+	"\xf4\x02*\xf1\x02\n" +
 	"\x0f\n" +
 	"\x05label\x12\x06\x1a\x04cURL\n" +
 	"\x0e\n" +
 	"\x04lang\x12\x06\x1a\x04curl\n" +
-	"\xbc\x02\n" +
-	"\x06source\x12\xb1\x02\x1a\xae\x02curl --location --request POST 'localhost:3476/v1/tenants/{tenant_id}/permissions/expand' \\\n" +
+	"\xcd\x02\n" +
+	"\x06source\x12\xc2\x02\x1a\xbf\x02curl --location --request POST 'localhost:3476/v1/tenants/{tenant_id}/permissions/expand' \\\n" +
 	"--header 'Content-Type: application/json' \\\n" +
 	"--data-raw '{\n" +
 	"  \"metadata\": {\n" +
 	"    \"schema_version\": \"\",\n" +
-	"    \"snap_token\": \"\"\n" +
+	"    \"snap_token\": \"\",\n" +
+	"    \"depth\": 20\n" +
 	"  },\n" +
 	"  \"entity\": {\n" +
 	"    \"type\": \"repository\",\n" +
