@@ -348,7 +348,7 @@ func DefaultConfig() *Config {
 			Permission: Permission{
 				BulkLimit:         100,
 				ConcurrencyLimit:  100,
-				MaxTraversalNodes: 1_000_000,
+				MaxTraversalNodes: 100_000,
 				Cache: Cache{
 					NumberOfCounters: 10_000,
 					MaxCost:          "10MiB",

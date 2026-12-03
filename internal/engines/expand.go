@@ -52,7 +52,7 @@ func NewExpandEngine(sr storage.SchemaReader, rr storage.DataReader, opts ...Exp
 // and false value, and returns the resulting PermissionExpandResponse and error. If there is an error, the span records
 // the error and sets the status to indicate an error.
 func (engine *ExpandEngine) Expand(ctx context.Context, request *base.PermissionExpandRequest) (response *base.PermissionExpandResponse, err error) {
-	resp := engine.expand(ctx, request)
+	resp := engine.expand(withExpandSpawnSlots(ctx), request)
 	if resp.Err != nil {
 		return nil, resp.Err
 	}
@@ -83,6 +83,15 @@ func (engine *ExpandEngine) expand(ctx context.Context, request *base.Permission
 		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String()))
 	}
 
+	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
+	// how many nodes it may visit. Count before the cycle check: a pruned visit still adds a leaf to
+	// the response tree, so it has to use the budget too.
+	var withinLimit bool
+	ctx, withinLimit = consumeTraversalNode(ctx, expandTraversalCountKey, engine.maxTraversalNodes)
+	if !withinLimit {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+	}
+
 	// If this entity#permission is already on the current path, the data is cyclic. Return an empty
 	// leaf instead of following the cycle again.
 	var onPath bool
@@ -96,14 +105,6 @@ func (engine *ExpandEngine) expand(ctx context.Context, request *base.Permission
 		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String()))
 	}
 	request = withDecreasedExpandDepth(request)
-
-	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
-	// how many nodes it may visit.
-	var withinLimit bool
-	ctx, withinLimit = consumeTraversalNode(ctx, expandTraversalCountKey, engine.maxTraversalNodes)
-	if !withinLimit {
-		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
-	}
 
 	var fn ExpandFunction // Declare an ExpandFunction variable.
 
@@ -775,7 +776,7 @@ func expandOperation(
 	for _, fn := range functions {
 		fc := make(chan ExpandResponse, 1)
 		results = append(results, fc)
-		go fn(c, fc)
+		spawnExpand(c, fn, fc)
 	}
 
 	// For each result channel, wait for a response or for the context to be cancelled.
@@ -827,7 +828,7 @@ func expandOperation(
 //   - ExpandResponse containing the expanded user set or an error if the ExpandFunction failed
 func expandRoot(ctx context.Context, fn ExpandFunction) ExpandResponse {
 	res := make(chan ExpandResponse, 1)
-	go fn(ctx, res)
+	spawnExpand(ctx, fn, res)
 
 	select {
 	case result := <-res:

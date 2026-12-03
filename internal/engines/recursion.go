@@ -60,6 +60,39 @@ func cycleIsError(ctx context.Context) bool {
 	return v
 }
 
+// expandGoroutineLimit caps how many goroutines one Expand request runs at once. Every node of the
+// tree used to get its own goroutine, and a parent's goroutine stays alive until its whole subtree is
+// done, so a large tree held tens of thousands of goroutine stacks at once.
+const expandGoroutineLimit = 128
+
+// expandSpawnKey is the context key for the request's goroutine slots.
+type expandSpawnKey struct{}
+
+// withExpandSpawnSlots stores a fresh set of goroutine slots for one Expand request in ctx.
+func withExpandSpawnSlots(ctx context.Context) context.Context {
+	return context.WithValue(ctx, expandSpawnKey{}, make(chan struct{}, expandGoroutineLimit))
+}
+
+// spawnExpand runs fn in a new goroutine if the request has a free slot, and otherwise runs it in the
+// caller's goroutine. It never waits for a slot, so a parent that holds one can always run its
+// children and the tree can't deadlock. fn must not block on out; out has a buffer of one.
+func spawnExpand(ctx context.Context, fn ExpandFunction, out chan ExpandResponse) {
+	slots, ok := ctx.Value(expandSpawnKey{}).(chan struct{})
+	if !ok {
+		go fn(ctx, out)
+		return
+	}
+	select {
+	case slots <- struct{}{}:
+		go func() {
+			defer func() { <-slots }()
+			fn(ctx, out)
+		}()
+	default:
+		fn(ctx, out)
+	}
+}
+
 // consumeTraversalNode counts one more visited node against the request's limit and reports
 // whether the limit still holds. The first call of a request stores a counter in the returned
 // context; every branch below it, including parallel ones, shares that counter. A limit of 0 or

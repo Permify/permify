@@ -273,6 +273,21 @@ func wideAcyclicLattice(levels int) []string {
 // within the depth of 20 that the request helpers send.
 const latticeLevels = 14
 
+// denseGroupCycle makes every one of n groups (k0..k<n-1>) a member of every other, each with one
+// user. Paths from k0 grow factorially with n, which is what the per-path cycle check can't bound.
+func denseGroupCycle(n int) []string {
+	var relationships []string
+	for i := range n {
+		relationships = append(relationships, fmt.Sprintf("group:k%d#member@user:ku%d", i, i))
+		for j := range n {
+			if i != j {
+				relationships = append(relationships, fmt.Sprintf("group:k%d#member@group:k%d#member", i, j))
+			}
+		}
+	}
+	return relationships
+}
+
 // testMaxTraversalNodes is well above what the small graphs need and well below the lattice size.
 // It is kept small because one LookupSubject read on Postgres takes about 10 ms, and much longer
 // under -race.
@@ -497,6 +512,54 @@ func describeRecursionBounds(backend string) {
 			h := newHarnessWithLimit(testMaxTraversalNodes, wideAcyclicLattice(10)...)
 			_, err := expandGroup(h, "l0a", nil)
 			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		})
+
+		It("counts Expand visits that the cycle check prunes", func() {
+			// From k0, a dense cycle of 5 groups has 65 paths that the cycle check lets through and 196
+			// visits it prunes. Each pruned visit still adds a leaf to the tree, so a limit of 100 must
+			// stop the request, while a limit above all 261 visits lets it finish.
+			h := newHarnessWithLimit(100, denseGroupCycle(5)...)
+			_, err := expandGroup(h, "k0", nil)
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+
+			h = newHarnessWithLimit(300, denseGroupCycle(5)...)
+			_, err = expandGroup(h, "k0", nil)
+			h.expectBounded(err)
+			Expect(err).ShouldNot(HaveOccurred())
+		})
+
+		It("stops Expand on a dense cycle of stored tuples", func() {
+			// Every one of 10 groups is a member of every other: about 9!·e paths from k0.
+			h := newHarnessWithLimit(testMaxTraversalNodes, denseGroupCycle(10)...)
+			_, err := expandGroup(h, "k0", nil)
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		})
+
+		It("stops Expand on a dense cycle of contextual tuples", func() {
+			h := newHarnessWithLimit(testMaxTraversalNodes)
+			_, err := expandGroup(h, "k0", contextualTuples(denseGroupCycle(10)...))
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		})
+	})
+
+	Context("Expand goroutine slots", func() {
+		It("runs a child in the caller's goroutine when every slot is taken", func() {
+			ctx := withExpandSpawnSlots(context.Background())
+			slots := ctx.Value(expandSpawnKey{}).(chan struct{})
+			for range cap(slots) {
+				slots <- struct{}{}
+			}
+
+			out := make(chan ExpandResponse, 1)
+			spawnExpand(ctx, func(_ context.Context, out chan<- ExpandResponse) {
+				out <- ExpandResponse{}
+			}, out)
+
+			// Ran inline, so the result is already there.
+			Expect(out).To(HaveLen(1))
 		})
 	})
 
