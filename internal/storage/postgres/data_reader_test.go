@@ -84,6 +84,58 @@ var _ = Describe("DataReader", func() {
 			// Validate that the retrieved head snapshot matches the most recently inserted snapshot
 			Expect(headSnapshot.Encode()).Should(Equal(mostRecentSnapshot), "The retrieved head snapshot should be the most recently written one.")
 		})
+
+		It("should include concurrent writes that committed after the head started", func() {
+			ctx := context.Background()
+
+			tup1, err := tuple.Tuple("organization:organization-1#admin@user:user-1")
+			Expect(err).ShouldNot(HaveOccurred())
+
+			tup2, err := tuple.Tuple("organization:organization-1#admin@user:user-2")
+			Expect(err).ShouldNot(HaveOccurred())
+
+			// Start a write (as the data writer does) & leave it in progress.
+			tx, err := db.Postgres.WritePool.Begin(ctx)
+			Expect(err).ShouldNot(HaveOccurred())
+			defer func() { _ = tx.Rollback(ctx) }()
+
+			_, err = tx.Exec(ctx, "INSERT INTO transactions (tenant_id) VALUES ($1)", "t1")
+			Expect(err).ShouldNot(HaveOccurred())
+
+			// created_tx_id defaults to the id of the transaction.
+			_, err = tx.Exec(ctx,
+				"INSERT INTO relation_tuples (entity_type, entity_id, relation, subject_type, subject_id, subject_relation, tenant_id) VALUES ($1, $2, $3, $4, $5, '', $6)",
+				"organization", "organization-1", "admin", "user", "user-1", "t1")
+			Expect(err).ShouldNot(HaveOccurred())
+
+			// A later transaction commits, so the next snapshot's xmax is past the
+			// write in progress & the write is listed in its xip.
+			_, err = db.Postgres.WritePool.Exec(ctx, "SELECT pg_current_xact_id()")
+			Expect(err).ShouldNot(HaveOccurred())
+
+			// A concurrent write starts & commits while the first is in progress.
+			_, err = dataWriter.Write(ctx, "t1", database.NewTupleCollection(tup2), database.NewAttributeCollection())
+			Expect(err).ShouldNot(HaveOccurred())
+
+			Expect(tx.Commit(ctx)).ShouldNot(HaveOccurred())
+
+			headSnapshot, err := dataReader.HeadSnapshot(ctx, "t1")
+			Expect(err).ShouldNot(HaveOccurred())
+
+			it, err := dataReader.QueryRelationships(ctx, "t1", &base.TupleFilter{
+				Entity: &base.EntityFilter{
+					Type: "organization",
+					Ids:  []string{"organization-1"},
+				},
+			}, headSnapshot.Encode().String(), database.NewCursorPagination())
+			Expect(err).ShouldNot(HaveOccurred())
+
+			Expect(it.HasNext()).Should(Equal(true))
+			Expect(it.GetNext()).Should(Equal(tup1))
+			Expect(it.HasNext()).Should(Equal(true))
+			Expect(it.GetNext()).Should(Equal(tup2))
+			Expect(it.HasNext()).Should(Equal(false))
+		})
 	})
 
 	Context("Query Relationships", func() {
