@@ -119,22 +119,35 @@ var _ = Describe("DataReader", func() {
 
 			Expect(tx.Commit(ctx)).ShouldNot(HaveOccurred())
 
-			headSnapshot, err := dataReader.HeadSnapshot(ctx, "t1")
+			expectBothAtHead := func() {
+				headSnapshot, err := dataReader.HeadSnapshot(ctx, "t1")
+				Expect(err).ShouldNot(HaveOccurred())
+
+				it, err := dataReader.QueryRelationships(ctx, "t1", &base.TupleFilter{
+					Entity: &base.EntityFilter{
+						Type: "organization",
+						Ids:  []string{"organization-1"},
+					},
+				}, headSnapshot.Encode().String(), database.NewCursorPagination(database.Sort("id")))
+				Expect(err).ShouldNot(HaveOccurred())
+
+				Expect(it.HasNext()).Should(Equal(true))
+				Expect(it.GetNext()).Should(Equal(tup1))
+				Expect(it.HasNext()).Should(Equal(true))
+				Expect(it.GetNext()).Should(Equal(tup2))
+				Expect(it.HasNext()).Should(Equal(false))
+			}
+
+			expectBothAtHead()
+
+			// Garbage collection keeps the latest transaction before its cutoff
+			// (the head when there are no newer writes) & deletes older ones,
+			// including the first write's.
+			_, err = db.Postgres.WritePool.Exec(ctx,
+				"DELETE FROM transactions WHERE tenant_id = $1 AND id < (SELECT max(id) FROM transactions WHERE tenant_id = $1)", "t1")
 			Expect(err).ShouldNot(HaveOccurred())
 
-			it, err := dataReader.QueryRelationships(ctx, "t1", &base.TupleFilter{
-				Entity: &base.EntityFilter{
-					Type: "organization",
-					Ids:  []string{"organization-1"},
-				},
-			}, headSnapshot.Encode().String(), database.NewCursorPagination())
-			Expect(err).ShouldNot(HaveOccurred())
-
-			Expect(it.HasNext()).Should(Equal(true))
-			Expect(it.GetNext()).Should(Equal(tup1))
-			Expect(it.HasNext()).Should(Equal(true))
-			Expect(it.GetNext()).Should(Equal(tup2))
-			Expect(it.HasNext()).Should(Equal(false))
+			expectBothAtHead()
 		})
 	})
 

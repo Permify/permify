@@ -29,17 +29,20 @@ const (
 
 	// HeadSnapshotTemplate selects the latest transaction of a tenant & its
 	// snapshot, without the transactions it lists as in progress that have
-	// since committed. A write's snapshot is taken when it starts, so a
+	// since finished. A write's snapshot is taken when it starts, so a
 	// concurrent write that was still in progress then is listed in its xip &
 	// that write's data would be invisible at the head until the next write.
-	// Rows of the transactions table are only visible once committed, so the
-	// xips with a row are removed. xmin is kept as it's still no greater than
-	// the remaining xips & a removed xmin is visible once it's not listed.
+	// The xips that are no longer in progress (as of the current snapshot) are
+	// removed. This doesn't rely on rows of the transactions table, which
+	// garbage collection deletes while the head (if it's the latest before the
+	// cutoff) is kept. A removed xip that aborted has no visible data. xmin is
+	// kept as it's still no greater than the remaining xips & a removed xmin
+	// is visible once it's not listed.
 	HeadSnapshotTemplate = `WITH head AS (
 	SELECT id, snapshot FROM transactions WHERE tenant_id = $1 ORDER BY id DESC LIMIT 1
 ), running AS (
 	SELECT xip FROM head, pg_snapshot_xip(head.snapshot) AS xip
-	WHERE NOT EXISTS (SELECT 1 FROM transactions t WHERE t.id = xip)
+	WHERE NOT pg_visible_in_snapshot(xip, pg_current_snapshot())
 )
 SELECT head.id, concat_ws(':',
 	pg_snapshot_xmin(head.snapshot),
