@@ -568,7 +568,7 @@ limiting, cache size).
 | [ ]      | schema.cache.max_cost           | 10MiB   | max cost for schema cache.                        |
 | [ ]      | permission.bulk_limit           | 100     | bulk operations limit for permission service.     |
 | [ ]      | permission.concurrency_limit    | 100     | concurrency limit for permission service.         |
-| [ ]      | permission.max_traversal_nodes  | 100_000 | maximum nodes one Expand or LookupSubject request may visit before it fails with `ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED`. Expand keeps every visited node in its response, about 1 KB each, so the limit also bounds Expand's memory. 0 means no limit. |
+| [ ]      | permission.max_traversal_nodes  | 100_000 | maximum nodes one Expand or LookupSubject request may visit before it fails with `ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED`. In Expand, visits the cycle check stops count too, so densely cyclic data reaches the limit quickly. Expand also keeps every visited node in its response, roughly 1–3 KB each, so the limit also bounds Expand's memory. 0 means no limit. |
 | [ ]      | permission.cache.max_cost       | 10MiB   | max cost for permission service.                  |
 
 #### ENV
