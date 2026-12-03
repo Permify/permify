@@ -253,7 +253,7 @@ func (engine *EntityFilter) attributeEntrance(
 
 // decodeCursorValue decodes a cursor token and returns its underlying value.
 // It returns an empty string when the cursor is empty.
-// If decoding fails, the error is returned.
+// If decoding fails, ERROR_CODE_INVALID_CONTINUOUS_TOKEN is returned so the server maps it to InvalidArgument.
 // If the decoded token is not a ContinuousToken, it returns an empty string.
 func decodeCursorValue(cursor string) (string, error) {
 	if cursor == "" {
@@ -261,7 +261,7 @@ func decodeCursorValue(cursor string) (string, error) {
 	}
 	t, err := tokenutils.EncodedContinuousToken{Value: cursor}.Decode()
 	if err != nil {
-		return "", err
+		return "", errors.New(base.ErrorCode_ERROR_CODE_INVALID_CONTINUOUS_TOKEN.String())
 	}
 	decoded, ok := t.(tokenutils.ContinuousToken)
 	if !ok {
@@ -414,19 +414,13 @@ func (engine *EntityFilter) relationEntrance(
 	}
 
 	var (
-		cti, rit   *database.TupleIterator
-		err        error
-		pagination database.CursorPagination
+		cti, rit *database.TupleIterator
+		err      error
 	)
 
-	// Determine the pagination settings based on the entity type in the request.
-	// If the entity type matches the target entrance, use cursor pagination with sorting by "entity_id".
-	// Otherwise, use the default pagination settings.
-	if request.GetEntrance().GetType() == entrance.TargetEntrance.GetType() {
-		pagination = database.NewCursorPagination(database.Cursor(request.GetCursor()), database.Sort("entity_id"))
-	} else {
-		pagination = database.NewCursorPagination()
-	}
+	// A same-type tuple below the cursor can seed a hierarchy whose descendants
+	// belong on this page. The publisher filters already-returned entities.
+	pagination := database.NewCursorPagination()
 
 	// Query the relationships using the specified pagination settings.
 	// The context tuples are filtered based on the provided filter.
@@ -508,19 +502,13 @@ func (engine *EntityFilter) tupleToUserSetEntrance(
 	}
 
 	var (
-		cti, rit   *database.TupleIterator
-		err        error
-		pagination database.CursorPagination
+		cti, rit *database.TupleIterator
+		err      error
 	)
 
-	// Determine the pagination settings based on the entity type in the request.
-	// If the entity type matches the target entrance, use cursor pagination with sorting by "entity_id".
-	// Otherwise, use the default pagination settings.
-	if request.GetEntrance().GetType() == entrance.TargetEntrance.GetType() {
-		pagination = database.NewCursorPagination(database.Cursor(request.GetCursor()), database.Sort("entity_id"))
-	} else {
-		pagination = database.NewCursorPagination()
-	}
+	// A same-type tuple below the cursor can seed a hierarchy whose descendants
+	// belong on this page. The publisher filters already-returned entities.
+	pagination := database.NewCursorPagination()
 
 	// Query the relationships using the specified pagination settings.
 	// The context tuples are filtered based on the provided filter.
