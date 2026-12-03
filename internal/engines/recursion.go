@@ -93,18 +93,31 @@ func spawnExpand(ctx context.Context, fn ExpandFunction, out chan ExpandResponse
 	}
 }
 
+// traversalBudget is a request's node limit and how much of it has been used.
+type traversalBudget struct {
+	used  atomic.Int64
+	limit int64
+}
+
 // consumeTraversalNode counts one more visited node against the request's limit and reports
-// whether the limit still holds. The first call of a request stores a counter in the returned
-// context; every branch below it, including parallel ones, shares that counter. A limit of 0 or
+// whether the limit still holds. The first call of a request stores a budget in the returned
+// context; every branch below it, including parallel ones, shares that budget. A limit of 0 or
 // less turns the check off.
 func consumeTraversalNode(ctx context.Context, key recursionPathKey, limit int) (context.Context, bool) {
 	if limit <= 0 {
 		return ctx, true
 	}
-	counter, ok := ctx.Value(key).(*atomic.Int64)
+	budget, ok := ctx.Value(key).(*traversalBudget)
 	if !ok {
-		counter = &atomic.Int64{}
-		ctx = context.WithValue(ctx, key, counter)
+		budget = &traversalBudget{limit: int64(limit)}
+		ctx = context.WithValue(ctx, key, budget)
 	}
-	return ctx, counter.Add(1) <= int64(limit)
+	return ctx, budget.used.Add(1) <= budget.limit
+}
+
+// traversalBudgetSpent reports whether the request's node limit is used up, so no further node can
+// be visited. A caller can check it before creating work that would only fail on its first visit.
+func traversalBudgetSpent(ctx context.Context, key recursionPathKey) bool {
+	budget, ok := ctx.Value(key).(*traversalBudget)
+	return ok && budget.used.Load() >= budget.limit
 }

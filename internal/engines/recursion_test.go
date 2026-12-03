@@ -563,6 +563,76 @@ func describeRecursionBounds(backend string) {
 		})
 	})
 
+	Context("Expand child scheduling", func() {
+		group := &base.Entity{Type: "group", Id: "g"}
+		leaf := func(id string) ExpandFunction {
+			return func(_ context.Context, out chan<- ExpandResponse) {
+				out <- ExpandResponse{Response: &base.PermissionExpandResponse{Tree: &base.Expand{Entity: &base.Entity{Type: "group", Id: id}}}}
+			}
+		}
+
+		It("builds no child work once the node limit is used up", func() {
+			ctx := withExpandSpawnSlots(context.Background())
+			for range 3 {
+				ctx, _ = consumeTraversalNode(ctx, expandTraversalCountKey, 3)
+			}
+
+			var built atomic.Int64
+			resp := expandChildren(ctx, group, "member", nil, 1_000_000, func(i int) ExpandFunction {
+				built.Add(1)
+				return leaf(fmt.Sprint(i))
+			}, base.ExpandTreeNode_OPERATION_UNION)
+
+			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(built.Load()).To(BeZero())
+		})
+
+		It("stops scheduling after a child fails, when children run inline", func() {
+			// No goroutine slots, so every child runs inline and its error is seen at once.
+			var built atomic.Int64
+			resp := expandChildren(context.Background(), group, "member", nil, 1_000_000, func(int) ExpandFunction {
+				built.Add(1)
+				return expandFail(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			}, base.ExpandTreeNode_OPERATION_UNION)
+
+			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(built.Load()).To(Equal(int64(1)))
+		})
+
+		It("stops scheduling after a child fails, when children run in goroutines", func() {
+			ctx := withExpandSpawnSlots(context.Background())
+			var built atomic.Int64
+			resp := expandChildren(ctx, group, "member", nil, 1_000_000, func(int) ExpandFunction {
+				built.Add(1)
+				return expandFail(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			}, base.ExpandTreeNode_OPERATION_UNION)
+
+			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			// Once the goroutine slots are taken, the next child runs inline and fails, so scheduling
+			// stops within about one round of slots.
+			Expect(built.Load()).To(BeNumerically("<=", 2*expandGoroutineLimit))
+		})
+
+		It("keeps children in order when their results arrive out of order", func() {
+			ctx := withExpandSpawnSlots(context.Background())
+			const count = 300
+			resp := expandChildren(ctx, group, "member", nil, count, func(i int) ExpandFunction {
+				return func(ctx context.Context, out chan<- ExpandResponse) {
+					// Later children finish first.
+					time.Sleep(time.Duration(count-i) * 10 * time.Microsecond)
+					leaf(fmt.Sprint(i))(ctx, out)
+				}
+			}, base.ExpandTreeNode_OPERATION_EXCLUSION)
+
+			Expect(resp.Err).ShouldNot(HaveOccurred())
+			children := resp.Response.GetTree().GetExpand().GetChildren()
+			Expect(children).To(HaveLen(count))
+			for i, c := range children {
+				Expect(c.GetEntity().GetId()).To(Equal(fmt.Sprint(i)))
+			}
+		})
+	})
+
 	Context("Exclusion cycles", func() {
 		lookupView := func(h recursionHarness, id string) ([]string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
