@@ -578,7 +578,9 @@ type PermissionExpandRequestMetadata struct {
 	// Version of the schema.
 	SchemaVersion string `protobuf:"bytes,1,opt,name=schema_version,proto3" json:"schema_version,omitempty"`
 	// Token associated with the snap.
-	SnapToken     string `protobuf:"bytes,2,opt,name=snap_token,proto3" json:"snap_token,omitempty"`
+	SnapToken string `protobuf:"bytes,2,opt,name=snap_token,proto3" json:"snap_token,omitempty"`
+	// Depth of the expand, must be greater than or equal to 3.
+	Depth         int32 `protobuf:"varint,3,opt,name=depth,proto3" json:"depth,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,6 +627,13 @@ func (x *PermissionExpandRequestMetadata) GetSnapToken() string {
 		return x.SnapToken
 	}
 	return ""
+}
+
+func (x *PermissionExpandRequestMetadata) GetDepth() int32 {
+	if x != nil {
+		return x.Depth
+	}
+	return 0
 }
 
 // PermissionExpandResponse is the response message for the Expand method in the Permission service.
@@ -3943,12 +3952,13 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"permission\x18\x04 \x01(\tB\x1d\xbaH\x1a\xd8\x01\x01r\x15(@2\x11^[a-zA-Z_]{1,64}$R\n" +
 	"permission\x12*\n" +
 	"\acontext\x18\x05 \x01(\v2\x10.base.v1.ContextR\acontext\x12/\n" +
-	"\targuments\x18\x06 \x03(\v2\x11.base.v1.ArgumentR\targuments\"\xd6\x01\n" +
+	"\targuments\x18\x06 \x03(\v2\x11.base.v1.ArgumentR\targuments\"\xfc\x02\n" +
 	"\x1fPermissionExpandRequestMetadata\x12&\n" +
 	"\x0eschema_version\x18\x01 \x01(\tR\x0eschema_version\x12\x8a\x01\n" +
 	"\n" +
 	"snap_token\x18\x02 \x01(\tBj\x92Ag2eThe snap token to avoid stale cache, see more details on [Snap Tokens](../../operations/snap-tokens).R\n" +
-	"snap_token\"?\n" +
+	"snap_token\x12\xa3\x01\n" +
+	"\x05depth\x18\x03 \x01(\x05B\x8c\x01\x92A\x81\x012\x7fMaximum depth the expand may traverse. Must be at least 3; a request that needs more depth returns ERROR_CODE_DEPTH_NOT_ENOUGH.\xbaH\x04\x1a\x02(\x03R\x05depth\"?\n" +
 	"\x18PermissionExpandResponse\x12#\n" +
 	"\x04tree\x18\x01 \x01(\v2\x0f.base.v1.ExpandR\x04tree\"\xeb\x06\n" +
 	"\x1dPermissionLookupEntityRequest\x12\xa7\x02\n" +
@@ -4194,7 +4204,7 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"\x10continuous_token\x18\x02 \x01(\tR\x10continuous_token\"k\n" +
 	"\x12TenantListResponse\x12)\n" +
 	"\atenants\x18\x01 \x03(\v2\x0f.base.v1.TenantR\atenants\x12*\n" +
-	"\x10continuous_token\x18\x02 \x01(\tR\x10continuous_token2\xafN\n" +
+	"\x10continuous_token\x18\x02 \x01(\tR\x10continuous_token2\xe6N\n" +
 	"\n" +
 	"Permission\x12\xe8\r\n" +
 	"\x05Check\x12\x1f.base.v1.PermissionCheckRequest\x1a .base.v1.PermissionCheckResponse\"\x9b\r\x92A\xe3\f\n" +
@@ -4286,23 +4296,24 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"}'\x82\xd3\xe4\x93\x02.:\x01*\")/v1/tenants/{tenant_id}/permissions/check\x12\x99\x02\n" +
 	"\tBulkCheck\x12#.base.v1.PermissionBulkCheckRequest\x1a$.base.v1.PermissionBulkCheckResponse\"\xc0\x01\x92A\x83\x01\n" +
 	"\n" +
-	"Permission\x12\x0ebulk check api\x1aMCheck multiple permissions in a single request. Maximum 100 requests allowed.*\x16permissions.bulk-check\x82\xd3\xe4\x93\x023:\x01*\"./v1/tenants/{tenant_id}/permissions/bulk-check\x12\xb4\t\n" +
-	"\x06Expand\x12 .base.v1.PermissionExpandRequest\x1a!.base.v1.PermissionExpandResponse\"\xe4\b\x92A\xab\b\n" +
+	"Permission\x12\x0ebulk check api\x1aMCheck multiple permissions in a single request. Maximum 100 requests allowed.*\x16permissions.bulk-check\x82\xd3\xe4\x93\x023:\x01*\"./v1/tenants/{tenant_id}/permissions/bulk-check\x12\xeb\t\n" +
+	"\x06Expand\x12 .base.v1.PermissionExpandRequest\x1a!.base.v1.PermissionExpandResponse\"\x9b\t\x92A\xe2\b\n" +
 	"\n" +
 	"Permission\x12\n" +
-	"expand api*\x12permissions.expandj\xfc\a\n" +
-	"\rx-codeSamples\x12\xea\a2\xe7\a\n" +
-	"\xee\x02*\xeb\x02\n" +
+	"expand api*\x12permissions.expandj\xb3\b\n" +
+	"\rx-codeSamples\x12\xa1\b2\x9e\b\n" +
+	"\x81\x03*\xfe\x02\n" +
 	"\r\n" +
 	"\x05label\x12\x04\x1a\x02go\n" +
 	"\f\n" +
 	"\x04lang\x12\x04\x1a\x02go\n" +
-	"\xcb\x02\n" +
-	"\x06source\x12\xc0\x02\x1a\xbd\x02cr, err := client.Permission.Expand(context.Background(), &v1.PermissionExpandRequest{\n" +
+	"\xde\x02\n" +
+	"\x06source\x12\xd3\x02\x1a\xd0\x02cr, err := client.Permission.Expand(context.Background(), &v1.PermissionExpandRequest{\n" +
 	"    TenantId: \"t1\",\n" +
 	"    Metadata: &v1.PermissionExpandRequestMetadata{\n" +
 	"        SnapToken: \"\",\n" +
 	"        SchemaVersion: \"\",\n" +
+	"        Depth: 20,\n" +
 	"    },\n" +
 	"    Entity: &v1.Entity{\n" +
 	"        Type: \"repository\",\n" +
@@ -4310,18 +4321,19 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"    },\n" +
 	"    Permission: \"push\",\n" +
 	"})\n" +
-	"\x8d\x02*\x8a\x02\n" +
+	"\xa0\x02*\x9d\x02\n" +
 	"\x0f\n" +
 	"\x05label\x12\x06\x1a\x04node\n" +
 	"\x14\n" +
 	"\x04lang\x12\f\x1a\n" +
 	"javascript\n" +
-	"\xe0\x01\n" +
-	"\x06source\x12\xd5\x01\x1a\xd2\x01client.permission.expand({\n" +
+	"\xf3\x01\n" +
+	"\x06source\x12\xe8\x01\x1a\xe5\x01client.permission.expand({\n" +
 	"    tenantId: \"t1\",\n" +
 	"    metadata: {\n" +
 	"        snapToken: \"\",\n" +
-	"        schemaVersion: \"\"\n" +
+	"        schemaVersion: \"\",\n" +
+	"        depth: 20\n" +
 	"    },\n" +
 	"    entity: {\n" +
 	"        type: \"repository\",\n" +
@@ -4329,18 +4341,19 @@ const file_base_v1_service_proto_rawDesc = "" +
 	"    },\n" +
 	"    permission: \"push\",\n" +
 	"})\n" +
-	"\xe3\x02*\xe0\x02\n" +
+	"\xf4\x02*\xf1\x02\n" +
 	"\x0f\n" +
 	"\x05label\x12\x06\x1a\x04cURL\n" +
 	"\x0e\n" +
 	"\x04lang\x12\x06\x1a\x04curl\n" +
-	"\xbc\x02\n" +
-	"\x06source\x12\xb1\x02\x1a\xae\x02curl --location --request POST 'localhost:3476/v1/tenants/{tenant_id}/permissions/expand' \\\n" +
+	"\xcd\x02\n" +
+	"\x06source\x12\xc2\x02\x1a\xbf\x02curl --location --request POST 'localhost:3476/v1/tenants/{tenant_id}/permissions/expand' \\\n" +
 	"--header 'Content-Type: application/json' \\\n" +
 	"--data-raw '{\n" +
 	"  \"metadata\": {\n" +
 	"    \"schema_version\": \"\",\n" +
-	"    \"snap_token\": \"\"\n" +
+	"    \"snap_token\": \"\",\n" +
+	"    \"depth\": 20\n" +
 	"  },\n" +
 	"  \"entity\": {\n" +
 	"    \"type\": \"repository\",\n" +

@@ -22,16 +22,24 @@ type ExpandEngine struct {
 	schemaReader storage.SchemaReader
 	// relationshipReader is responsible for reading relationship information
 	dataReader storage.DataReader
+	// maxTraversalNodes is the maximum number of nodes one request may visit; 0 means no limit
+	maxTraversalNodes int
 }
 
 // NewExpandEngine - This function creates a new instance of ExpandEngine by taking a SchemaReader and a RelationshipReader as
 // parameters and returning a pointer to the created instance. The SchemaReader is used to read schema definitions, while the
 // RelationshipReader is used to read relationship definitions.
-func NewExpandEngine(sr storage.SchemaReader, rr storage.DataReader) *ExpandEngine {
-	return &ExpandEngine{
+func NewExpandEngine(sr storage.SchemaReader, rr storage.DataReader, opts ...ExpandOption) *ExpandEngine {
+	engine := &ExpandEngine{
 		schemaReader: sr,
 		dataReader:   rr,
 	}
+
+	for _, opt := range opts {
+		opt(engine)
+	}
+
+	return engine
 }
 
 // Expand - This is the Run function of the ExpandEngine type, which takes a context, a PermissionExpandRequest,
@@ -44,7 +52,7 @@ func NewExpandEngine(sr storage.SchemaReader, rr storage.DataReader) *ExpandEngi
 // and false value, and returns the resulting PermissionExpandResponse and error. If there is an error, the span records
 // the error and sets the status to indicate an error.
 func (engine *ExpandEngine) Expand(ctx context.Context, request *base.PermissionExpandRequest) (response *base.PermissionExpandResponse, err error) {
-	resp := engine.expand(ctx, request)
+	resp := engine.expand(withExpandSpawnSlots(ctx), request)
 	if resp.Err != nil {
 		return nil, resp.Err
 	}
@@ -70,6 +78,34 @@ type ExpandCombiner func(ctx context.Context, entity *base.Entity, permission st
 // 'expand' is a method of ExpandEngine which takes a context and a PermissionExpandRequest,
 // and returns an ExpandResponse. This function is the main entry point for expanding permissions.
 func (engine *ExpandEngine) expand(ctx context.Context, request *base.PermissionExpandRequest) ExpandResponse {
+	// Stop as soon as the request is cancelled so that no further levels are started.
+	if ctx.Err() != nil {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String()))
+	}
+
+	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
+	// how many nodes it may visit. Count before the cycle check: a pruned visit still adds a leaf to
+	// the response tree, so it has to use the budget too.
+	var withinLimit bool
+	ctx, withinLimit = consumeTraversalNode(ctx, expandTraversalCountKey, engine.maxTraversalNodes)
+	if !withinLimit {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+	}
+
+	// If this entity#permission is already on the current path, the data is cyclic. Return an empty
+	// leaf instead of following the cycle again.
+	var onPath bool
+	ctx, onPath = enterRecursionPath(ctx, expandPathKey, request.GetEntity(), request.GetPermission())
+	if onPath {
+		return expandCycleResponse(request)
+	}
+
+	// Every level consumes one unit of depth, the same way Check does.
+	if request.GetMetadata().GetDepth() < 0 {
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String()))
+	}
+	request = withDecreasedExpandDepth(request)
+
 	var fn ExpandFunction // Declare an ExpandFunction variable.
 
 	// Read entity definition based on the entity type in the request.
@@ -297,17 +333,12 @@ func (engine *ExpandEngine) expandDirectRelation(request *base.PermissionExpandR
 			return
 		}
 
-		// Define a slice of ExpandFunction.
-		var expandFunctions []ExpandFunction
-
-		// Create an iterator for the foundedUserSets.
-		si := foundedUserSets.CreateSubjectIterator()
-
-		// Iterate over the foundedUserSets.
-		for si.HasNext() {
-			sub := si.GetNext()
-			// For each subject, append a new function to the expandFunctions slice.
-			expandFunctions = append(expandFunctions, func(ctx context.Context, resultChan chan<- ExpandResponse) {
+		// Expand each userset as a child of a union. The work for a child is only built when it is
+		// scheduled, so a relation with many usersets doesn't allocate work that never runs.
+		userSets := foundedUserSets.GetSubjects()
+		result := expandChildren(ctx, request.GetEntity(), request.GetPermission(), request.GetArguments(), len(userSets), func(i int) ExpandFunction {
+			sub := userSets[i]
+			return func(ctx context.Context, resultChan chan<- ExpandResponse) {
 				resultChan <- engine.expand(ctx, &base.PermissionExpandRequest{
 					TenantId: request.GetTenantId(),
 					Entity: &base.Entity{
@@ -318,11 +349,8 @@ func (engine *ExpandEngine) expandDirectRelation(request *base.PermissionExpandR
 					Metadata:   request.GetMetadata(),
 					Context:    request.GetContext(),
 				})
-			})
-		}
-
-		// Use the expandUnion function to process the expandFunctions.
-		result := expandUnion(ctx, request.GetEntity(), request.GetPermission(), request.GetArguments(), expandFunctions)
+			}
+		}, base.ExpandTreeNode_OPERATION_UNION)
 
 		// If an error occurred, send a failure response and return.
 		if result.Err != nil {
@@ -401,33 +429,37 @@ func (engine *ExpandEngine) expandTupleToUserSet(
 		// NewUniqueTupleIterator() ensures that the iterator only returns unique tuples.
 		it := database.NewUniqueTupleIterator(rit, cti)
 
-		var expandFunctions []ExpandFunction
+		var subjects []*base.Subject
 		for it.HasNext() {
 			// Get the next tuple's subject.
 			next, ok := it.GetNext()
 			if !ok {
 				break
 			}
-			subject := next.GetSubject()
-
-			expandFunctions = append(expandFunctions, engine.expandComputedUserSet(&base.PermissionExpandRequest{
-				TenantId: request.GetTenantId(),
-				Entity: &base.Entity{
-					Type: subject.GetType(),
-					Id:   subject.GetId(),
-				},
-				Permission: subject.GetRelation(),
-				Metadata:   request.GetMetadata(),
-				Context:    request.GetContext(),
-			}, ttu.GetComputed()))
+			subjects = append(subjects, next.GetSubject())
 		}
 
-		expandChan <- expandUnion(
+		// The work for a child is only built when it is scheduled; see expandChildren.
+		expandChan <- expandChildren(
 			ctx,
 			request.GetEntity(),
 			ttu.GetTupleSet().GetRelation(),
 			request.GetArguments(),
-			expandFunctions,
+			len(subjects),
+			func(i int) ExpandFunction {
+				subject := subjects[i]
+				return engine.expandComputedUserSet(&base.PermissionExpandRequest{
+					TenantId: request.GetTenantId(),
+					Entity: &base.Entity{
+						Type: subject.GetType(),
+						Id:   subject.GetId(),
+					},
+					Permission: subject.GetRelation(),
+					Metadata:   request.GetMetadata(),
+					Context:    request.GetContext(),
+				}, ttu.GetComputed())
+			},
+			base.ExpandTreeNode_OPERATION_UNION,
 		)
 	}
 }
@@ -691,24 +723,45 @@ func (engine *ExpandEngine) expandComputedAttribute(
 	}
 }
 
-// 'expandOperation' is a function that takes a context, an entity, permission string,
-// a slice of arguments, slice of ExpandFunctions, and an operation of type base.ExpandTreeNode_Operation.
-// It returns an ExpandResponse.
+// expandOperation expands every function in functions as a child of one operation node. See
+// expandChildren.
 func expandOperation(
-	ctx context.Context, // The context of this operation, which may carry deadlines, cancellation signals, etc.
-	entity *base.Entity, // The entity on which the operation will be performed.
-	permission string, // The permission string required for the operation.
-	arguments []*base.Argument, // A slice of arguments required for the operation.
-	functions []ExpandFunction, // A slice of functions that will be used to expand the operation.
-	op base.ExpandTreeNode_Operation, // The operation to be performed.
-) ExpandResponse { // The function returns an ExpandResponse.
-	// Initialize an empty slice of base.Expand type.
-	children := make([]*base.Expand, 0, len(functions))
+	ctx context.Context,
+	entity *base.Entity,
+	permission string,
+	arguments []*base.Argument,
+	functions []ExpandFunction,
+	op base.ExpandTreeNode_Operation,
+) ExpandResponse {
+	return expandChildren(ctx, entity, permission, arguments, len(functions), func(i int) ExpandFunction {
+		return functions[i]
+	}, op)
+}
 
-	// If there are no functions, return an ExpandResponse with a base.PermissionExpandResponse.
-	// This response includes an empty base.Expand with the entity, permission, arguments,
-	// and an ExpandTreeNode with the given operation.
-	if len(functions) == 0 {
+// indexedExpandResponse is a child's result tagged with the child's position under its parent.
+type indexedExpandResponse struct {
+	index int
+	resp  ExpandResponse
+}
+
+// expandChildren expands count children of one operation node and returns the node. child builds
+// the work for child i; it is called only when that child is scheduled, so a relation with many
+// subjects doesn't allocate work for children that never run.
+//
+// Children are scheduled one at a time. Before each one, results that have already arrived are
+// read, and the first error stops further scheduling. Scheduling also stops once the request's node
+// limit is used up, because the child would only fail on its first visit. Children keep their order
+// in the returned node whatever order their results arrive in; an exclusion depends on it.
+func expandChildren(
+	ctx context.Context,
+	entity *base.Entity,
+	permission string,
+	arguments []*base.Argument,
+	count int,
+	child func(i int) ExpandFunction,
+	op base.ExpandTreeNode_Operation,
+) ExpandResponse {
+	node := func(children []*base.Expand) ExpandResponse {
 		return ExpandResponse{
 			Response: &base.PermissionExpandResponse{
 				Tree: &base.Expand{
@@ -725,58 +778,93 @@ func expandOperation(
 			},
 		}
 	}
-
-	// Create a new context that can be cancelled.
-	c, cancel := context.WithCancel(ctx)
-	// Defer the cancellation, so that it will be called when the function exits.
-	defer func() {
-		cancel()
-	}()
-
-	// Initialize an empty slice of channels which will receive ExpandResponses.
-	results := make([]chan ExpandResponse, 0, len(functions))
-	// For each function, create a channel and add it to the results slice.
-	// Start a goroutine with the function and pass the cancelable context and the channel.
-	for _, fn := range functions {
-		fc := make(chan ExpandResponse, 1)
-		results = append(results, fc)
-		go fn(c, fc)
+	if count == 0 {
+		return node([]*base.Expand{})
 	}
 
-	// For each result channel, wait for a response or for the context to be cancelled.
-	for _, result := range results {
-		select {
-		case resp := <-result:
-			// If the response contains an error, return an error response.
-			if resp.Err != nil {
-				return expandFailResponse(resp.Err)
+	// Cancelled on return, so children still running stop early and never block on done.
+	c, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	slots, _ := c.Value(expandSpawnKey{}).(chan struct{})
+	done := make(chan indexedExpandResponse, expandGoroutineLimit)
+	inline := make(chan ExpandResponse, 1)
+	children := make([]*base.Expand, 0, min(count, expandGoroutineLimit))
+	running := 0
+
+	// take records one child's result and reports whether expansion can go on.
+	var failed error
+	take := func(r indexedExpandResponse) bool {
+		if r.resp.Err != nil {
+			failed = r.resp.Err
+			return false
+		}
+		children[r.index] = r.resp.Response.GetTree()
+		return true
+	}
+
+	for i := range count {
+		// Read results that have already arrived, so an error stops scheduling right away.
+		for drained := false; !drained; {
+			select {
+			case r := <-done:
+				running--
+				if !take(r) {
+					return expandFailResponse(failed)
+				}
+			default:
+				drained = true
 			}
-			// If the response does not contain an error, append the tree of the response to the children slice.
-			children = append(children, resp.Response.GetTree())
+		}
+		if traversalBudgetSpent(c, expandTraversalCountKey) {
+			return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		}
+
+		children = append(children, nil)
+		fn := child(i)
+
+		// Run in a new goroutine if the request has a free slot, otherwise in this one. Nothing
+		// waits for a slot, so the tree can't deadlock.
+		spawned := false
+		if slots != nil {
+			select {
+			case slots <- struct{}{}:
+				spawned = true
+			default:
+			}
+		}
+		if !spawned {
+			fn(c, inline)
+			if !take(indexedExpandResponse{index: i, resp: <-inline}) {
+				return expandFailResponse(failed)
+			}
+			continue
+		}
+		running++
+		go func(index int) {
+			defer func() { <-slots }()
+			out := make(chan ExpandResponse, 1)
+			fn(c, out)
+			select {
+			case done <- indexedExpandResponse{index: index, resp: <-out}:
+			case <-c.Done():
+			}
+		}(i)
+	}
+
+	for running > 0 {
+		select {
+		case r := <-done:
+			running--
+			if !take(r) {
+				return expandFailResponse(failed)
+			}
 		case <-ctx.Done():
-			// If the context is cancelled, return an error response.
 			return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String()))
 		}
 	}
 
-	// Return an ExpandResponse with a base.PermissionExpandResponse.
-	// This response includes an base.Expand with the entity, permission, arguments,
-	// and an ExpandTreeNode with the given operation and the children slice.
-	return ExpandResponse{
-		Response: &base.PermissionExpandResponse{
-			Tree: &base.Expand{
-				Entity:     entity,
-				Permission: permission,
-				Arguments:  arguments,
-				Node: &base.Expand_Expand{
-					Expand: &base.ExpandTreeNode{
-						Operation: op,
-						Children:  children,
-					},
-				},
-			},
-		},
-	}
+	return node(children)
 }
 
 // expandRoot is a helper function that executes an ExpandFunction and returns the resulting ExpandResponse. The function
@@ -792,7 +880,7 @@ func expandOperation(
 //   - ExpandResponse containing the expanded user set or an error if the ExpandFunction failed
 func expandRoot(ctx context.Context, fn ExpandFunction) ExpandResponse {
 	res := make(chan ExpandResponse, 1)
-	go fn(ctx, res)
+	spawnExpand(ctx, fn, res)
 
 	select {
 	case result := <-res:
@@ -882,6 +970,47 @@ func expandExclusion(
 func expandFail(err error) ExpandFunction {
 	return func(ctx context.Context, expandChan chan<- ExpandResponse) {
 		expandChan <- expandFailResponse(err)
+	}
+}
+
+// withDecreasedExpandDepth returns a shallow copy of the request whose metadata has one less unit
+// of depth. Child requests copy their metadata from this request, so the decrease carries down the
+// traversal. The original request is not modified because sibling branches share it.
+func withDecreasedExpandDepth(request *base.PermissionExpandRequest) *base.PermissionExpandRequest {
+	metadata := request.GetMetadata().CloneVT()
+	if metadata == nil {
+		metadata = &base.PermissionExpandRequestMetadata{}
+	}
+	metadata.Depth--
+	return &base.PermissionExpandRequest{
+		TenantId:   request.GetTenantId(),
+		Metadata:   metadata,
+		Entity:     request.GetEntity(),
+		Permission: request.GetPermission(),
+		Context:    request.GetContext(),
+		Arguments:  request.GetArguments(),
+	}
+}
+
+// expandCycleResponse returns an empty leaf for an entity#permission that is already being expanded
+// higher up on the current path. The parent node still lists the userset as a subject, so the tree
+// shows where the cycle is without following it again.
+func expandCycleResponse(request *base.PermissionExpandRequest) ExpandResponse {
+	return ExpandResponse{
+		Response: &base.PermissionExpandResponse{
+			Tree: &base.Expand{
+				Entity:     request.GetEntity(),
+				Permission: request.GetPermission(),
+				Arguments:  request.GetArguments(),
+				Node: &base.Expand_Leaf{
+					Leaf: &base.ExpandLeaf{
+						Type: &base.ExpandLeaf_Subjects{
+							Subjects: &base.Subjects{},
+						},
+					},
+				},
+			},
+		},
 	}
 }
 

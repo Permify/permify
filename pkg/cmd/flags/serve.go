@@ -450,6 +450,14 @@ func RegisterServeFlags(flags *pflag.FlagSet) {
 		panic(err)
 	}
 
+	// Max traversal nodes configuration
+	if err = viper.BindPFlag("service.permission.max_traversal_nodes", flags.Lookup("service-permission-max-traversal-nodes")); err != nil {
+		panic(err)
+	}
+	if err = viper.BindEnv("service.permission.max_traversal_nodes", "PERMIFY_SERVICE_PERMISSION_MAX_TRAVERSAL_NODES"); err != nil {
+		panic(err)
+	}
+
 	if err = viper.BindPFlag("service.permission.cache.number_of_counters", flags.Lookup("service-permission-cache-number-of-counters")); err != nil {
 		panic(err)
 	}

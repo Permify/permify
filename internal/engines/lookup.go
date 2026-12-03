@@ -26,6 +26,8 @@ type LookupEngine struct {
 	schemaMap sync.Map
 	// concurrencyLimit is the maximum number of concurrent permission checks allowed
 	concurrencyLimit int
+	// maxTraversalNodes is the maximum number of nodes one LookupSubject request may visit; 0 means no limit
+	maxTraversalNodes int
 }
 
 func NewLookupEngine(
@@ -226,7 +228,12 @@ func (engine *LookupEngine) LookupSubject(ctx context.Context, request *base.Per
 	var ct string
 
 	// Use the schema-based subject filter to get the list of subjects with the requested permission.
-	ids, err = NewSubjectFilter(engine.schemaReader, engine.dataReader, SubjectFilterConcurrencyLimit(engine.concurrencyLimit)).SubjectFilter(ctx, request)
+	ids, err = NewSubjectFilter(
+		engine.schemaReader,
+		engine.dataReader,
+		SubjectFilterConcurrencyLimit(engine.concurrencyLimit),
+		SubjectFilterMaxTraversalNodes(engine.maxTraversalNodes),
+	).SubjectFilter(ctx, request)
 	if err != nil {
 		return nil, err
 	}

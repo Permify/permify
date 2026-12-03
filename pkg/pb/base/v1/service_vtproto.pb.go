@@ -212,6 +212,7 @@ func (m *PermissionExpandRequestMetadata) CloneVT() *PermissionExpandRequestMeta
 	r := new(PermissionExpandRequestMetadata)
 	r.SchemaVersion = m.SchemaVersion
 	r.SnapToken = m.SnapToken
+	r.Depth = m.Depth
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = make([]byte, len(m.unknownFields))
 		copy(r.unknownFields, m.unknownFields)
@@ -1637,6 +1638,9 @@ func (this *PermissionExpandRequestMetadata) EqualVT(that *PermissionExpandReque
 		return false
 	}
 	if this.SnapToken != that.SnapToken {
+		return false
+	}
+	if this.Depth != that.Depth {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -3692,6 +3696,11 @@ func (m *PermissionExpandRequestMetadata) MarshalToSizedBufferVT(dAtA []byte) (i
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Depth != 0 {
+		i = protohelpers.EncodeVarint(dAtA, i, uint64(m.Depth))
+		i--
+		dAtA[i] = 0x18
 	}
 	if len(m.SnapToken) > 0 {
 		i -= len(m.SnapToken)
@@ -6875,6 +6884,9 @@ func (m *PermissionExpandRequestMetadata) SizeVT() (n int) {
 	if l > 0 {
 		n += 1 + l + protohelpers.SizeOfVarint(uint64(l))
 	}
+	if m.Depth != 0 {
+		n += 1 + protohelpers.SizeOfVarint(uint64(m.Depth))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -9423,6 +9435,25 @@ func (m *PermissionExpandRequestMetadata) UnmarshalVT(dAtA []byte) error {
 			}
 			m.SnapToken = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Depth", wireType)
+			}
+			m.Depth = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return protohelpers.ErrIntOverflow
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.Depth |= int32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protohelpers.Skip(dAtA[iNdEx:])
