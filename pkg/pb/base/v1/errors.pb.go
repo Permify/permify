@@ -63,6 +63,7 @@ const (
 	ErrorCode_ERROR_CODE_ALREADY_EXIST                                     ErrorCode = 2029
 	ErrorCode_ERROR_CODE_MAX_DATA_PER_WRITE_EXCEEDED                       ErrorCode = 2030
 	ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED                      ErrorCode = 2031
+	ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED                     ErrorCode = 2032
 	// not found
 	ErrorCode_ERROR_CODE_NOT_FOUND                       ErrorCode = 4000
 	ErrorCode_ERROR_CODE_ENTITY_TYPE_NOT_FOUND           ErrorCode = 4001
@@ -142,6 +143,7 @@ var (
 		2029: "ERROR_CODE_ALREADY_EXIST",
 		2030: "ERROR_CODE_MAX_DATA_PER_WRITE_EXCEEDED",
 		2031: "ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED",
+		2032: "ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED",
 		4000: "ERROR_CODE_NOT_FOUND",
 		4001: "ERROR_CODE_ENTITY_TYPE_NOT_FOUND",
 		4002: "ERROR_CODE_PERMISSION_NOT_FOUND",
@@ -216,6 +218,7 @@ var (
 		"ERROR_CODE_ALREADY_EXIST":                                     2029,
 		"ERROR_CODE_MAX_DATA_PER_WRITE_EXCEEDED":                       2030,
 		"ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED":                      2031,
+		"ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED":                     2032,
 		"ERROR_CODE_NOT_FOUND":                                         4000,
 		"ERROR_CODE_ENTITY_TYPE_NOT_FOUND":                             4001,
 		"ERROR_CODE_PERMISSION_NOT_FOUND":                              4002,
@@ -341,7 +344,7 @@ const file_base_v1_errors_proto_rawDesc = "" +
 	"\x14base/v1/errors.proto\x12\abase.v1\"Q\n" +
 	"\rErrorResponse\x12&\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x12.base.v1.ErrorCodeR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage*\x8e\x16\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage*\xbd\x16\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12$\n" +
 	"\x1fERROR_CODE_MISSING_BEARER_TOKEN\x10\xe9\a\x12\x1f\n" +
@@ -379,7 +382,8 @@ const file_base_v1_errors_proto_rawDesc = "" +
 	"\x1bERROR_CODE_MISSING_ARGUMENT\x10\xec\x0f\x12\x1d\n" +
 	"\x18ERROR_CODE_ALREADY_EXIST\x10\xed\x0f\x12+\n" +
 	"&ERROR_CODE_MAX_DATA_PER_WRITE_EXCEEDED\x10\xee\x0f\x12,\n" +
-	"'ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED\x10\xef\x0f\x12\x19\n" +
+	"'ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED\x10\xef\x0f\x12-\n" +
+	"(ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED\x10\xf0\x0f\x12\x19\n" +
 	"\x14ERROR_CODE_NOT_FOUND\x10\xa0\x1f\x12%\n" +
 	" ERROR_CODE_ENTITY_TYPE_NOT_FOUND\x10\xa1\x1f\x12$\n" +
 	"\x1fERROR_CODE_PERMISSION_NOT_FOUND\x10\xa2\x1f\x12 \n" +

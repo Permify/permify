@@ -88,7 +88,8 @@ func NewConfigCommand() *cobra.Command {
 	f.String("service-schema-cache-max-cost", conf.Service.Schema.Cache.MaxCost, "schema service cache max cost")
 	f.Int("service-permission-bulk-limit", conf.Service.Permission.BulkLimit, "bulk operations limit")
 	f.Int("service-permission-concurrency-limit", conf.Service.Permission.ConcurrencyLimit, "concurrency limit")
-	f.Int("service-permission-max-traversal-nodes", conf.Service.Permission.MaxTraversalNodes, "maximum nodes one expand or lookup subject request may visit, 0 means no limit")
+	f.Int("service-permission-max-traversal-nodes", conf.Service.Permission.MaxTraversalNodes, "maximum nodes one lookup subject request may visit, 0 means no limit")
+	f.Int("service-permission-max-expand-tree-size", conf.Service.Permission.MaxExpandTreeSize, "maximum nodes plus leaf subjects in one expand response, 0 means no limit")
 	f.Int64("service-permission-cache-number-of-counters", conf.Service.Permission.Cache.NumberOfCounters, "permission service cache number of counters")
 	f.String("service-permission-cache-max-cost", conf.Service.Permission.Cache.MaxCost, "permission service cache max cost")
 	f.String("database-engine", conf.Database.Engine, "data source. e.g. postgres, memory")
@@ -224,6 +225,7 @@ func conf() func(cmd *cobra.Command, args []string) error { // Return config han
 			[]string{"service.permission.bulk_limit", fmt.Sprintf("%v", cfg.Service.Permission.BulkLimit), getKeyOrigin(cmd, "service-permission-bulk-limit", "PERMIFY_SERVICE_PERMISSION_BULK_LIMIT")},
 			[]string{"service.permission.concurrency_limit", fmt.Sprintf("%v", cfg.Service.Permission.ConcurrencyLimit), getKeyOrigin(cmd, "service-permission-concurrency-limit", "PERMIFY_SERVICE_PERMISSION_CONCURRENCY_LIMIT")},
 			[]string{"service.permission.max_traversal_nodes", fmt.Sprintf("%v", cfg.Service.Permission.MaxTraversalNodes), getKeyOrigin(cmd, "service-permission-max-traversal-nodes", "PERMIFY_SERVICE_PERMISSION_MAX_TRAVERSAL_NODES")},
+			[]string{"service.permission.max_expand_tree_size", fmt.Sprintf("%v", cfg.Service.Permission.MaxExpandTreeSize), getKeyOrigin(cmd, "service-permission-max-expand-tree-size", "PERMIFY_SERVICE_PERMISSION_MAX_EXPAND_TREE_SIZE")},
 			[]string{"service.permission.cache.number_of_counters", fmt.Sprintf("%v", cfg.Service.Permission.Cache.NumberOfCounters), getKeyOrigin(cmd, "service-permission-cache-number-of-counters", "PERMIFY_SERVICE_PERMISSION_CACHE_NUMBER_OF_COUNTERS")},
 			[]string{"service.permission.cache.max_cost", fmt.Sprintf("%v", cfg.Service.Permission.Cache.MaxCost), getKeyOrigin(cmd, "service-permission-cache-max-cost", "PERMIFY_SERVICE_PERMISSION_CACHE_MAX_COST")},
 			// DATABASE

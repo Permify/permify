@@ -22,8 +22,8 @@ type ExpandEngine struct {
 	schemaReader storage.SchemaReader
 	// relationshipReader is responsible for reading relationship information
 	dataReader storage.DataReader
-	// maxTraversalNodes is the maximum number of nodes one request may visit; 0 means no limit
-	maxTraversalNodes int
+	// maxTreeSize is the maximum number of nodes plus leaf subjects in one response; 0 means no limit
+	maxTreeSize int
 }
 
 // NewExpandEngine - This function creates a new instance of ExpandEngine by taking a SchemaReader and a RelationshipReader as
@@ -84,12 +84,12 @@ func (engine *ExpandEngine) expand(ctx context.Context, request *base.Permission
 	}
 
 	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
-	// how many nodes it may visit. Count before the cycle check: a pruned visit still adds a leaf to
-	// the response tree, so it has to use the budget too.
+	// the size of its response tree. Count before the cycle check: a pruned visit still adds a leaf
+	// to the tree, so it has to use the budget too.
 	var withinLimit bool
-	ctx, withinLimit = consumeTraversalNode(ctx, expandTraversalCountKey, engine.maxTraversalNodes)
+	ctx, withinLimit = consumeTraversalNode(ctx, expandTraversalCountKey, engine.maxTreeSize)
 	if !withinLimit {
-		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+		return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 	}
 
 	// If this entity#permission is already on the current path, the data is cyclic. Return an empty
@@ -278,10 +278,10 @@ func (engine *ExpandEngine) expandDirectRelation(request *base.PermissionExpandR
 			return
 		}
 
-		// Query the relationships for the entity in the request.
-		// TupleFilter helps in filtering out the relationships for a specific entity and a permission.
+		// Query the relationships for the entity in the request. Every subject read goes into this
+		// node's leaf and uses one unit of the budget, so never read more rows than it has left.
 		var rit *database.TupleIterator
-		rit, err = engine.dataReader.QueryRelationships(ctx, request.GetTenantId(), filter, request.GetMetadata().GetSnapToken(), database.NewCursorPagination())
+		rit, err = engine.dataReader.QueryRelationships(ctx, request.GetTenantId(), filter, request.GetMetadata().GetSnapToken(), database.NewCursorPagination(database.Limit(traversalReadLimit(ctx, expandTraversalCountKey))))
 		if err != nil {
 			expandChan <- expandFailResponse(err)
 			return
@@ -302,6 +302,14 @@ func (engine *ExpandEngine) expandDirectRelation(request *base.PermissionExpandR
 				break
 			}
 			subject := next.GetSubject()
+
+			// The leaf below lists every subject, so a node with many direct subjects costs as much
+			// memory as many nodes. Count each one so the budget bounds the response, not only the
+			// number of nodes in it.
+			if !spendTraversalUnit(ctx, expandTraversalCountKey) {
+				expandChan <- expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
+				return
+			}
 
 			if tuple.IsDirectSubject(subject) || subject.GetRelation() == tuple.ELLIPSIS {
 				foundedUsers.Add(subject)
@@ -417,9 +425,9 @@ func (engine *ExpandEngine) expandTupleToUserSet(
 			return
 		}
 
-		// Use the filter to query for relationships in the database.
-		// relationshipReader.QueryRelationships() uses the filter to find and return matching relationships.
-		rit, err := engine.dataReader.QueryRelationships(ctx, request.GetTenantId(), filter, request.GetMetadata().GetSnapToken(), database.NewCursorPagination())
+		// Use the filter to query for relationships in the database. Every subject read becomes a
+		// child node that uses at least one unit of the budget, so never read more rows than it has left.
+		rit, err := engine.dataReader.QueryRelationships(ctx, request.GetTenantId(), filter, request.GetMetadata().GetSnapToken(), database.NewCursorPagination(database.Limit(traversalReadLimit(ctx, expandTraversalCountKey))))
 		if err != nil {
 			expandChan <- expandFailResponse(err)
 			return
@@ -437,6 +445,13 @@ func (engine *ExpandEngine) expandTupleToUserSet(
 				break
 			}
 			subjects = append(subjects, next.GetSubject())
+		}
+
+		// Each subject is expanded as a child node, so more subjects than the budget has left can
+		// only fail. Stop before scheduling any of them.
+		if limit := traversalReadLimit(ctx, expandTraversalCountKey); limit > 0 && uint32(len(subjects)) >= limit {
+			expandChan <- expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
+			return
 		}
 
 		// The work for a child is only built when it is scheduled; see expandChildren.
@@ -817,7 +832,7 @@ func expandChildren(
 			}
 		}
 		if traversalBudgetSpent(c, expandTraversalCountKey) {
-			return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			return expandFailResponse(errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 		}
 
 		children = append(children, nil)

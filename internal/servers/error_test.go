@@ -60,6 +60,11 @@ func TestGetStatus(t *testing.T) {
 			expected: codes.InvalidArgument,
 		},
 		{
+			name:     "ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED maps to codes.InvalidArgument",
+			err:      errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()),
+			expected: codes.InvalidArgument,
+		},
+		{
 			name:     "not-found error maps to codes.NotFound",
 			err:      errors.New(base.ErrorCode_ERROR_CODE_NOT_FOUND.String()),
 			expected: codes.NotFound,

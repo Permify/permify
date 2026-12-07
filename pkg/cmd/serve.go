@@ -118,7 +118,8 @@ func NewServeCommand() *cobra.Command {
 	f.String("service-schema-cache-max-cost", conf.Service.Schema.Cache.MaxCost, "schema service cache max cost")
 	f.Int("service-permission-bulk-limit", conf.Service.Permission.BulkLimit, "bulk operations limit")
 	f.Int("service-permission-concurrency-limit", conf.Service.Permission.ConcurrencyLimit, "concurrency limit")
-	f.Int("service-permission-max-traversal-nodes", conf.Service.Permission.MaxTraversalNodes, "maximum nodes one expand or lookup subject request may visit, 0 means no limit")
+	f.Int("service-permission-max-traversal-nodes", conf.Service.Permission.MaxTraversalNodes, "maximum nodes one lookup subject request may visit, 0 means no limit")
+	f.Int("service-permission-max-expand-tree-size", conf.Service.Permission.MaxExpandTreeSize, "maximum nodes plus leaf subjects in one expand response, 0 means no limit")
 	f.Int64("service-permission-cache-number-of-counters", conf.Service.Permission.Cache.NumberOfCounters, "permission service cache number of counters")
 	f.String("service-permission-cache-max-cost", conf.Service.Permission.Cache.MaxCost, "permission service cache max cost")
 	f.String("database-engine", conf.Database.Engine, "data source. e.g. postgres, memory")
@@ -444,7 +445,7 @@ func serve() func(cmd *cobra.Command, args []string) error {
 
 		// Initialize the engines using the key manager, schema reader, and relationship reader
 		checkEngine := engines.NewCheckEngine(schemaReader, dataReader, engines.CheckConcurrencyLimit(cfg.Service.Permission.ConcurrencyLimit))
-		expandEngine := engines.NewExpandEngine(schemaReader, dataReader, engines.ExpandMaxTraversalNodes(cfg.Service.Permission.MaxTraversalNodes))
+		expandEngine := engines.NewExpandEngine(schemaReader, dataReader, engines.ExpandMaxTreeSize(cfg.Service.Permission.MaxExpandTreeSize))
 
 		// Declare a variable `checker` of type `invoke.Check`.
 		var checker invoke.Check

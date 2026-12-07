@@ -9,8 +9,8 @@ import (
 )
 
 // recursionPathKey is the context key under which an engine keeps its per-request traversal state:
-// the nodes on the current path and the count of visited nodes. Each engine uses its own keys so
-// their state never mixes.
+// the nodes on the current path and how much of the request's budget is used. Each engine uses its
+// own keys so their state never mixes.
 type recursionPathKey string
 
 const (
@@ -93,13 +93,14 @@ func spawnExpand(ctx context.Context, fn ExpandFunction, out chan ExpandResponse
 	}
 }
 
-// traversalBudget is a request's node limit and how much of it has been used.
+// traversalBudget is a request's limit and how many units of it have been used. A unit is one
+// visited node; Expand also spends one for every subject it lists in a leaf.
 type traversalBudget struct {
 	used  atomic.Int64
 	limit int64
 }
 
-// consumeTraversalNode counts one more visited node against the request's limit and reports
+// consumeTraversalNode counts one unit for a visited node against the request's limit and reports
 // whether the limit still holds. The first call of a request stores a budget in the returned
 // context; every branch below it, including parallel ones, shares that budget. A limit of 0 or
 // less turns the check off.
@@ -115,9 +116,31 @@ func consumeTraversalNode(ctx context.Context, key recursionPathKey, limit int) 
 	return ctx, budget.used.Add(1) <= budget.limit
 }
 
-// traversalBudgetSpent reports whether the request's node limit is used up, so no further node can
-// be visited. A caller can check it before creating work that would only fail on its first visit.
+// traversalBudgetSpent reports whether the request's limit is used up, so no further unit can be
+// spent and no further node visited. A caller can check it before creating work that would only
+// fail on its first visit.
 func traversalBudgetSpent(ctx context.Context, key recursionPathKey) bool {
 	budget, ok := ctx.Value(key).(*traversalBudget)
 	return ok && budget.used.Load() >= budget.limit
+}
+
+// spendTraversalUnit counts one more unit against the request's budget, which the request's first
+// node visit already stored in ctx, and reports whether the limit still holds. Expand calls it for
+// every subject it puts in a leaf: a node's memory grows with its subjects, so counting nodes alone
+// lets a few nodes with many subjects each fill the heap. Without a budget it always reports true.
+func spendTraversalUnit(ctx context.Context, key recursionPathKey) bool {
+	budget, ok := ctx.Value(key).(*traversalBudget)
+	return !ok || budget.used.Add(1) <= budget.limit
+}
+
+// traversalReadLimit returns a row limit for a read whose every row will cost at least one unit of
+// the request's budget: one more row than the budget has left, so a read that would overrun it
+// still returns enough rows to show that, but never more. It returns 0, meaning no limit, when the
+// request has no budget.
+func traversalReadLimit(ctx context.Context, key recursionPathKey) uint32 {
+	budget, ok := ctx.Value(key).(*traversalBudget)
+	if !ok {
+		return 0
+	}
+	return uint32(min(max(budget.limit-budget.used.Load(), 0)+1, int64(^uint32(0))))
 }

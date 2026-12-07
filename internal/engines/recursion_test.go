@@ -48,6 +48,9 @@ type recursionBreakerReader struct {
 	blockUntilCancel atomic.Bool
 	started          chan struct{}
 	startedOnce      sync.Once
+	// maxReadLimit is the largest row limit any read asked for; a read with no limit records the
+	// largest possible value.
+	maxReadLimit atomic.Uint32
 }
 
 func (r *recursionBreakerReader) QueryRelationships(ctx context.Context, tenantID string, filter *base.TupleFilter, snap string, pagination database.CursorPagination) (*database.TupleIterator, error) {
@@ -57,6 +60,12 @@ func (r *recursionBreakerReader) QueryRelationships(ctx context.Context, tenantI
 	if r.reads.Add(1) > r.budget {
 		r.tripped.Store(true)
 		return nil, errRecursionBreakerTripped
+	}
+	limit := pagination.Limit()
+	if limit == 0 {
+		limit = ^uint32(0)
+	}
+	for current := r.maxReadLimit.Load(); limit > current && !r.maxReadLimit.CompareAndSwap(current, limit); current = r.maxReadLimit.Load() {
 	}
 	if r.blockUntilCancel.Load() {
 		// Announce that a read is in flight, then hold it open until the caller cancels. This makes
@@ -112,15 +121,16 @@ func newRecursionDatabase(backend string) database.Database {
 
 // newRecursionHarness builds an invoker on the given backend, wired with Check, Expand and Lookup
 // engines that all read through the circuit breaker, then writes the given stored relationships.
-// maxTraversalNodes is the per-request node limit on the Expand and LookupSubject engines; 0 turns
-// the limit off.
-func newRecursionHarness(backend string, maxTraversalNodes int, relationships ...string) recursionHarness {
-	return newRecursionHarnessSchema(backend, recursiveGroupSchema, maxTraversalNodes, relationships...)
+// limit is set as both the Expand engine's max tree size and the LookupSubject engine's max
+// traversal nodes, which production configures separately; each spec only exercises one engine at a
+// given limit, so one value is enough. 0 turns both limits off.
+func newRecursionHarness(backend string, limit int, relationships ...string) recursionHarness {
+	return newRecursionHarnessSchema(backend, recursiveGroupSchema, limit, relationships...)
 }
 
 // newRecursionHarnessSchema is newRecursionHarness with an explicit schema, for specs that need a
 // permission other than the recursive group membership (e.g. an exclusion).
-func newRecursionHarnessSchema(backend, schemaDSL string, maxTraversalNodes int, relationships ...string) recursionHarness {
+func newRecursionHarnessSchema(backend, schemaDSL string, limit int, relationships ...string) recursionHarness {
 	db := newRecursionDatabase(backend)
 
 	conf, err := newSchema(schemaDSL)
@@ -146,8 +156,8 @@ func newRecursionHarnessSchema(backend, schemaDSL string, maxTraversalNodes int,
 	}
 
 	checkEngine := NewCheckEngine(schemaReader, reader)
-	expandEngine := NewExpandEngine(schemaReader, reader, ExpandMaxTraversalNodes(maxTraversalNodes))
-	lookupEngine := NewLookupEngine(checkEngine, schemaReader, reader, LookupMaxTraversalNodes(maxTraversalNodes))
+	expandEngine := NewExpandEngine(schemaReader, reader, ExpandMaxTreeSize(limit))
+	lookupEngine := NewLookupEngine(checkEngine, schemaReader, reader, LookupMaxTraversalNodes(limit))
 	invoker := invoke.NewDirectInvoker(schemaReader, reader, checkEngine, expandEngine, lookupEngine, nil)
 	checkEngine.SetInvoker(invoker)
 
@@ -288,6 +298,17 @@ func denseGroupCycle(n int) []string {
 	return relationships
 }
 
+// groupUsers gives each of the groups k0..k<groups-1> users direct users of its own.
+func groupUsers(groups, users int) []string {
+	var relationships []string
+	for i := range groups {
+		for j := range users {
+			relationships = append(relationships, fmt.Sprintf("group:k%d#member@user:k%du%d", i, i, j))
+		}
+	}
+	return relationships
+}
+
 // testMaxTraversalNodes is well above what the small graphs need and well below the lattice size.
 // It is kept small because one LookupSubject read on Postgres takes about 10 ms, and much longer
 // under -race.
@@ -306,8 +327,8 @@ func describeRecursionBounds(backend string) {
 	newHarness := func(relationships ...string) recursionHarness {
 		return newRecursionHarness(backend, 0, relationships...)
 	}
-	newHarnessWithLimit := func(maxTraversalNodes int, relationships ...string) recursionHarness {
-		return newRecursionHarness(backend, maxTraversalNodes, relationships...)
+	newHarnessWithLimit := func(limit int, relationships ...string) recursionHarness {
+		return newRecursionHarness(backend, limit, relationships...)
 	}
 
 	selfReferentialContextualTuple := "group:ctx1#member@group:ctx1#member"
@@ -479,7 +500,7 @@ func describeRecursionBounds(backend string) {
 			h := newHarnessWithLimit(testMaxTraversalNodes, wideAcyclicLattice(latticeLevels)...)
 			_, err := expandGroup(h, "l0a", nil)
 			h.expectBounded(err)
-			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 		})
 
 		It("stops LookupSubject on a wide acyclic graph", func() {
@@ -511,19 +532,20 @@ func describeRecursionBounds(backend string) {
 			// path, so only a counter shared across branches can stop it at a limit of 200.
 			h := newHarnessWithLimit(testMaxTraversalNodes, wideAcyclicLattice(10)...)
 			_, err := expandGroup(h, "l0a", nil)
-			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 		})
 
 		It("counts Expand visits that the cycle check prunes", func() {
 			// From k0, a dense cycle of 5 groups has 65 paths that the cycle check lets through and 196
-			// visits it prunes. Each pruned visit still adds a leaf to the tree, so a limit of 100 must
-			// stop the request, while a limit above all 261 visits lets it finish.
-			h := newHarnessWithLimit(100, denseGroupCycle(5)...)
+			// visits it prunes. Each pruned visit still adds a leaf to the tree, so it counts. Each of
+			// the 65 expanded nodes also lists 5 subjects in its leaf (one user, four usersets), which
+			// count too: 261 + 325 = 586 units in all.
+			h := newHarnessWithLimit(585, denseGroupCycle(5)...)
 			_, err := expandGroup(h, "k0", nil)
 			h.expectBounded(err)
-			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 
-			h = newHarnessWithLimit(300, denseGroupCycle(5)...)
+			h = newHarnessWithLimit(586, denseGroupCycle(5)...)
 			_, err = expandGroup(h, "k0", nil)
 			h.expectBounded(err)
 			Expect(err).ShouldNot(HaveOccurred())
@@ -534,14 +556,55 @@ func describeRecursionBounds(backend string) {
 			h := newHarnessWithLimit(testMaxTraversalNodes, denseGroupCycle(10)...)
 			_, err := expandGroup(h, "k0", nil)
 			h.expectBounded(err)
-			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 		})
 
 		It("stops Expand on a dense cycle of contextual tuples", func() {
 			h := newHarnessWithLimit(testMaxTraversalNodes)
 			_, err := expandGroup(h, "k0", contextualTuples(denseGroupCycle(10)...))
 			h.expectBounded(err)
-			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
+		})
+
+		It("counts the subjects in an Expand leaf, not only the node", func() {
+			// One node with 50 direct users is 1 node + 50 subjects = 51 units. Counting nodes alone
+			// let a single node return any number of subjects, even at a limit of 1.
+			users := groupUsers(1, 50)
+
+			h := newHarnessWithLimit(50, users...)
+			_, err := expandGroup(h, "k0", nil)
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
+
+			h = newHarnessWithLimit(51, users...)
+			resp, err := expandGroup(h, "k0", nil)
+			h.expectBounded(err)
+			Expect(err).ShouldNot(HaveOccurred())
+			Expect(resp.GetTree().GetLeaf().GetSubjects().GetSubjects()).To(HaveLen(50))
+		})
+
+		It("never reads more rows than the Expand budget has left", func() {
+			h := newHarnessWithLimit(10, groupUsers(1, 50)...)
+			_, err := expandGroup(h, "k0", nil)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
+			// The root visit uses 1 unit, so the read may ask for the 9 left plus one to detect overrun.
+			Expect(h.reader.maxReadLimit.Load()).To(BeNumerically("<=", 10))
+		})
+
+		It("stops Expand on a dense cycle of stored tuples whose groups have many users", func() {
+			// A dense cycle of 4 groups visits well under the limit of 200 nodes from k0, but each
+			// expanded node lists its group's 100 users, so the response would hold thousands of them.
+			h := newHarnessWithLimit(testMaxTraversalNodes, append(denseGroupCycle(4), groupUsers(4, 100)...)...)
+			_, err := expandGroup(h, "k0", nil)
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
+		})
+
+		It("stops Expand on a dense cycle of contextual tuples whose groups have many users", func() {
+			h := newHarnessWithLimit(testMaxTraversalNodes)
+			_, err := expandGroup(h, "k0", contextualTuples(append(denseGroupCycle(4), groupUsers(4, 100)...)...))
+			h.expectBounded(err)
+			Expect(err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 		})
 	})
 
@@ -583,7 +646,7 @@ func describeRecursionBounds(backend string) {
 				return leaf(fmt.Sprint(i))
 			}, base.ExpandTreeNode_OPERATION_UNION)
 
-			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 			Expect(built.Load()).To(BeZero())
 		})
 
@@ -592,10 +655,10 @@ func describeRecursionBounds(backend string) {
 			var built atomic.Int64
 			resp := expandChildren(context.Background(), group, "member", nil, 1_000_000, func(int) ExpandFunction {
 				built.Add(1)
-				return expandFail(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+				return expandFail(errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 			}, base.ExpandTreeNode_OPERATION_UNION)
 
-			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 			Expect(built.Load()).To(Equal(int64(1)))
 		})
 
@@ -604,10 +667,10 @@ func describeRecursionBounds(backend string) {
 			var built atomic.Int64
 			resp := expandChildren(ctx, group, "member", nil, 1_000_000, func(int) ExpandFunction {
 				built.Add(1)
-				return expandFail(errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+				return expandFail(errors.New(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 			}, base.ExpandTreeNode_OPERATION_UNION)
 
-			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String()))
+			Expect(resp.Err).Should(MatchError(base.ErrorCode_ERROR_CODE_MAX_EXPAND_TREE_SIZE_EXCEEDED.String()))
 			// Once the goroutine slots are taken, the next child runs inline and fails, so scheduling
 			// stops within about one round of slots.
 			Expect(built.Load()).To(BeNumerically("<=", 2*expandGoroutineLimit))

@@ -458,6 +458,14 @@ func RegisterServeFlags(flags *pflag.FlagSet) {
 		panic(err)
 	}
 
+	// Max expand tree size configuration
+	if err = viper.BindPFlag("service.permission.max_expand_tree_size", flags.Lookup("service-permission-max-expand-tree-size")); err != nil {
+		panic(err)
+	}
+	if err = viper.BindEnv("service.permission.max_expand_tree_size", "PERMIFY_SERVICE_PERMISSION_MAX_EXPAND_TREE_SIZE"); err != nil {
+		panic(err)
+	}
+
 	if err = viper.BindPFlag("service.permission.cache.number_of_counters", flags.Lookup("service-permission-cache-number-of-counters")); err != nil {
 		panic(err)
 	}

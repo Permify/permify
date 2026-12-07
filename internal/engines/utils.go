@@ -48,11 +48,11 @@ func LookupMaxTraversalNodes(limit int) LookupOption {
 // ExpandOption - a functional option type for configuring the ExpandEngine.
 type ExpandOption func(engine *ExpandEngine)
 
-// ExpandMaxTraversalNodes - a functional option that sets the per-request limit on visited nodes for
-// the ExpandEngine. 0 turns the limit off.
-func ExpandMaxTraversalNodes(limit int) ExpandOption {
+// ExpandMaxTreeSize - a functional option that sets the per-request limit on the size of an Expand
+// response: every visited node and every subject listed in a leaf counts as one. 0 turns the limit off.
+func ExpandMaxTreeSize(limit int) ExpandOption {
 	return func(c *ExpandEngine) {
-		c.maxTraversalNodes = limit
+		c.maxTreeSize = limit
 	}
 }
 

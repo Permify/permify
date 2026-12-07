@@ -59,10 +59,12 @@ func NewContainer() *Development {
 	tenantReader := factories.TenantReaderFactory(db)
 	tenantWriter := factories.TenantWriterFactory(db)
 
-	// Create instances of engines
+	// Create instances of engines. Expand and LookupSubject get the server's default limits, so data
+	// pasted into the playground or a validation file can't build an unbounded traversal either.
+	limits := config.DefaultConfig().Service.Permission
 	checkEngine := engines.NewCheckEngine(schemaReader, dataReader)
-	expandEngine := engines.NewExpandEngine(schemaReader, dataReader)
-	lookupEngine := engines.NewLookupEngine(checkEngine, schemaReader, dataReader)
+	expandEngine := engines.NewExpandEngine(schemaReader, dataReader, engines.ExpandMaxTreeSize(limits.MaxExpandTreeSize))
+	lookupEngine := engines.NewLookupEngine(checkEngine, schemaReader, dataReader, engines.LookupMaxTraversalNodes(limits.MaxTraversalNodes))
 	subjectPermissionEngine := engines.NewSubjectPermission(checkEngine, schemaReader)
 
 	invoker := invoke.NewDirectInvoker(
