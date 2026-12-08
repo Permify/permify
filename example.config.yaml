@@ -69,6 +69,8 @@ service:
   permission:
     bulk_limit: 100
     concurrency_limit: 100
+    max_traversal_nodes: 100_000
+    max_expand_tree_size: 25_000
     cache:
       number_of_counters: 10_000
       max_cost: 10MiB

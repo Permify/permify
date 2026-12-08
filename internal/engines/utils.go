@@ -37,6 +37,25 @@ func LookupConcurrencyLimit(limit int) LookupOption {
 	}
 }
 
+// LookupMaxTraversalNodes - a functional option that sets the per-request limit on visited nodes for
+// LookupSubject. 0 turns the limit off.
+func LookupMaxTraversalNodes(limit int) LookupOption {
+	return func(c *LookupEngine) {
+		c.maxTraversalNodes = limit
+	}
+}
+
+// ExpandOption - a functional option type for configuring the ExpandEngine.
+type ExpandOption func(engine *ExpandEngine)
+
+// ExpandMaxTreeSize - a functional option that sets the per-request limit on the size of an Expand
+// response: every visited node and every subject listed in a leaf counts as one. 0 turns the limit off.
+func ExpandMaxTreeSize(limit int) ExpandOption {
+	return func(c *ExpandEngine) {
+		c.maxTreeSize = limit
+	}
+}
+
 // SubjectFilterOption - a functional option type for configuring the LookupSubjectEngine.
 type SubjectFilterOption func(engine *SubjectFilter)
 
@@ -44,6 +63,14 @@ type SubjectFilterOption func(engine *SubjectFilter)
 func SubjectFilterConcurrencyLimit(limit int) SubjectFilterOption {
 	return func(c *SubjectFilter) {
 		c.concurrencyLimit = limit
+	}
+}
+
+// SubjectFilterMaxTraversalNodes - a functional option that sets the per-request limit on visited
+// nodes for the SubjectFilter. 0 turns the limit off.
+func SubjectFilterMaxTraversalNodes(limit int) SubjectFilterOption {
+	return func(c *SubjectFilter) {
+		c.maxTraversalNodes = limit
 	}
 }
 

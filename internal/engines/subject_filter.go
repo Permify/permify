@@ -28,6 +28,8 @@ type SubjectFilter struct {
 	dataReader storage.DataReader
 	// concurrencyLimit is the maximum number of concurrent permission checks allowed
 	concurrencyLimit int
+	// maxTraversalNodes is the maximum number of nodes one request may visit; 0 means no limit
+	maxTraversalNodes int
 }
 
 func NewSubjectFilter(schemaReader storage.SchemaReader, dataReader storage.DataReader, opts ...SubjectFilterOption) *SubjectFilter {
@@ -59,6 +61,38 @@ type SubjectFilterCombiner func(ctx context.Context, functions []SubjectFilterFu
 // It takes a context and a pointer to a PermissionSubjectFilterRequest
 // and returns a pointer to a PermissionSubjectFilterResponse and an error.
 func (engine *SubjectFilter) SubjectFilter(ctx context.Context, request *base.PermissionLookupSubjectRequest) (response []string, err error) {
+	// Stop as soon as the request is cancelled so that no further levels are started.
+	if ctx.Err() != nil {
+		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String())
+	}
+
+	// This entity#permission is already on the path, so the data is cyclic. On a positive branch the
+	// cycle can only re-find subjects already being collected, so prune to empty. On a branch an
+	// exclusion subtracts, pruning to empty would under-subtract and leak excluded subjects, so fail
+	// with DEPTH_NOT_ENOUGH instead (the error Check also returns on cyclic data).
+	var onPath bool
+	ctx, onPath = enterRecursionPath(ctx, subjectFilterPathKey, request.GetEntity(), request.GetPermission())
+	if onPath {
+		if cycleIsError(ctx) {
+			return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String())
+		}
+		return subjectFilterEmpty(), nil
+	}
+
+	// Every level consumes one unit of depth, the same way Check does.
+	if request.GetMetadata().GetDepth() < 0 {
+		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_DEPTH_NOT_ENOUGH.String())
+	}
+	request = withDecreasedLookupSubjectDepth(request)
+
+	// Depth and the cycle check don't bound a wide graph, so the whole request also has a limit on
+	// how many nodes it may visit.
+	var withinLimit bool
+	ctx, withinLimit = consumeTraversalNode(ctx, subjectFilterTraversalCountKey, engine.maxTraversalNodes)
+	if !withinLimit {
+		return subjectFilterEmpty(), errors.New(base.ErrorCode_ERROR_CODE_MAX_TRAVERSAL_NODES_EXCEEDED.String())
+	}
+
 	// ReadEntityDefinition method of the SchemaReader interface is used to retrieve the entity's schema definition.
 	// GetTenantId, GetType and GetSchemaVersion methods are used to provide necessary arguments to ReadEntityDefinition.
 	var en *base.EntityDefinition
@@ -840,8 +874,9 @@ func subjectFilterExclusion(ctx context.Context, functions []SubjectFilterFuncti
 		wg.Done()
 	}()
 
-	// Run the rest of the lookup functions in parallel
-	clean := subjectFiltersRun(cancelCtx, functions[1:], decisionChan, limit-1)
+	// The rest build the subtracted set, so a cycle on any of them must fail (withCycleIsError)
+	// rather than silently subtract less. functions[0], the base set, keeps the incoming context.
+	clean := subjectFiltersRun(withCycleIsError(cancelCtx), functions[1:], decisionChan, limit-1)
 
 	// Ensure resources are cleaned up properly
 	defer func() {
@@ -971,6 +1006,28 @@ func subjectFiltersRun(ctx context.Context, functions []SubjectFilterFunction, d
 	return func() {
 		wg.Wait()
 		close(cl)
+	}
+}
+
+// withDecreasedLookupSubjectDepth returns a shallow copy of the request whose metadata has one less
+// unit of depth. Child requests copy their metadata from this request, so the decrease carries down
+// the traversal. The original request is not modified because sibling branches share it.
+func withDecreasedLookupSubjectDepth(request *base.PermissionLookupSubjectRequest) *base.PermissionLookupSubjectRequest {
+	metadata := request.GetMetadata().CloneVT()
+	if metadata == nil {
+		metadata = &base.PermissionLookupSubjectRequestMetadata{}
+	}
+	metadata.Depth--
+	return &base.PermissionLookupSubjectRequest{
+		TenantId:         request.GetTenantId(),
+		Metadata:         metadata,
+		Entity:           request.GetEntity(),
+		Permission:       request.GetPermission(),
+		SubjectReference: request.GetSubjectReference(),
+		Context:          request.GetContext(),
+		Arguments:        request.GetArguments(),
+		PageSize:         request.GetPageSize(),
+		ContinuousToken:  request.GetContinuousToken(),
 	}
 }
 

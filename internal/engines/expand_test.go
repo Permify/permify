@@ -991,6 +991,7 @@ var _ = Describe("expand-engine", func() {
 						Metadata: &base.PermissionExpandRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         20,
 						},
 						Context: reqCont,
 					})
@@ -1244,6 +1245,7 @@ var _ = Describe("expand-engine", func() {
 						Metadata: &base.PermissionExpandRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         20,
 						},
 						Context: reqContext,
 					})
@@ -1493,6 +1495,7 @@ var _ = Describe("expand-engine", func() {
 						Metadata: &base.PermissionExpandRequestMetadata{
 							SnapToken:     token.NewNoopToken().Encode().String(),
 							SchemaVersion: "",
+							Depth:         20,
 						},
 						Context: ctx,
 					})
@@ -1610,8 +1613,8 @@ var _ = Describe("expand-engine", func() {
 
 			_, err = engine.Expand(cancelCtx, request)
 			Expect(err).Should(HaveOccurred())
-			// The error occurs earlier due to schema not found, which is expected behavior
-			Expect(err.Error()).Should(Equal(base.ErrorCode_ERROR_CODE_SCHEMA_NOT_FOUND.String()))
+			// A cancelled context is detected before any schema or data is read.
+			Expect(err.Error()).Should(Equal(base.ErrorCode_ERROR_CODE_CANCELLED.String()))
 		})
 
 		It("should create proper error responses with expandFailResponse", func() {

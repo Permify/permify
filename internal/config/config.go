@@ -147,9 +147,11 @@ type (
 
 	// Permission contains configuration for the permission service.
 	Permission struct {
-		BulkLimit        int   `mapstructure:"bulk_limit"`        // Limit for bulk operations
-		ConcurrencyLimit int   `mapstructure:"concurrency_limit"` // Limit for concurrent operations
-		Cache            Cache `mapstructure:"cache"`             // Cache configuration for the permission service
+		BulkLimit         int   `mapstructure:"bulk_limit"`           // Limit for bulk operations
+		ConcurrencyLimit  int   `mapstructure:"concurrency_limit"`    // Limit for concurrent operations
+		MaxTraversalNodes int   `mapstructure:"max_traversal_nodes"`  // Limit on nodes one LookupSubject request may visit; 0 means no limit
+		MaxExpandTreeSize int   `mapstructure:"max_expand_tree_size"` // Limit on nodes plus leaf subjects in one Expand response; 0 means no limit
+		Cache             Cache `mapstructure:"cache"`                // Cache configuration for the permission service
 	}
 
 	// Data is a placeholder struct for the data service configuration.
@@ -345,8 +347,10 @@ func DefaultConfig() *Config {
 				},
 			},
 			Permission: Permission{
-				BulkLimit:        100,
-				ConcurrencyLimit: 100,
+				BulkLimit:         100,
+				ConcurrencyLimit:  100,
+				MaxTraversalNodes: 100_000,
+				MaxExpandTreeSize: 25_000,
 				Cache: Cache{
 					NumberOfCounters: 10_000,
 					MaxCost:          "10MiB",

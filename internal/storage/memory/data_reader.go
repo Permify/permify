@@ -34,7 +34,12 @@ func NewDataReader(database *db.Memory) *DataReader {
 }
 
 // QueryRelationships queries the database for relationships based on the provided filter.
-func (r *DataReader) QueryRelationships(_ context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.CursorPagination) (it *database.TupleIterator, err error) {
+func (r *DataReader) QueryRelationships(ctx context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.CursorPagination) (it *database.TupleIterator, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -61,13 +66,17 @@ func (r *DataReader) QueryRelationships(_ context.Context, tenantID string, filt
 
 	// Filter the result iterator and add the tuples to the collection.
 	tup := make([]storage.RelationTuple, 0, 10)
-	fit := memdb.NewFilterIterator(result, utils.FilterRelationTuplesQuery(tenantID, filter))
+	scan := &cancelableResultIterator{ResultIterator: result, ctx: ctx}
+	fit := memdb.NewFilterIterator(scan, utils.FilterRelationTuplesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
 		t, ok := obj.(storage.RelationTuple)
 		if !ok {
 			return nil, errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
 		}
 		tup = append(tup, t)
+	}
+	if scan.err != nil {
+		return nil, scan.err
 	}
 
 	// Sort tuples based on the provided order field
@@ -113,7 +122,12 @@ func (r *DataReader) QueryRelationships(_ context.Context, tenantID string, filt
 }
 
 // ReadRelationships reads relationships from the database taking into account the pagination.
-func (r *DataReader) ReadRelationships(_ context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.Pagination) (collection *database.TupleCollection, ct database.EncodedContinuousToken, err error) {
+func (r *DataReader) ReadRelationships(ctx context.Context, tenantID string, filter *base.TupleFilter, _ string, pagination database.Pagination) (collection *database.TupleCollection, ct database.EncodedContinuousToken, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -141,13 +155,17 @@ func (r *DataReader) ReadRelationships(_ context.Context, tenantID string, filte
 
 	// Filter the result iterator and add the tuples to the array.
 	tup := make([]storage.RelationTuple, 0, 10)
-	fit := memdb.NewFilterIterator(result, utils.FilterRelationTuplesQuery(tenantID, filter))
+	scan := &cancelableResultIterator{ResultIterator: result, ctx: ctx}
+	fit := memdb.NewFilterIterator(scan, utils.FilterRelationTuplesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
 		t, ok := obj.(storage.RelationTuple)
 		if !ok {
 			return nil, database.NewNoopContinuousToken().Encode(), errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
 		}
 		tup = append(tup, t)
+	}
+	if scan.err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), scan.err
 	}
 
 	// Sort the tuples and append them to the collection.
@@ -169,7 +187,12 @@ func (r *DataReader) ReadRelationships(_ context.Context, tenantID string, filte
 }
 
 // QuerySingleAttribute queries the database for a single attribute based on the provided filter.
-func (r *DataReader) QuerySingleAttribute(_ context.Context, tenantID string, filter *base.AttributeFilter, _ string) (attribute *base.Attribute, err error) {
+func (r *DataReader) QuerySingleAttribute(ctx context.Context, tenantID string, filter *base.AttributeFilter, _ string) (attribute *base.Attribute, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -184,8 +207,12 @@ func (r *DataReader) QuerySingleAttribute(_ context.Context, tenantID string, fi
 	}
 
 	// Filter the result iterator and get the first attribute.
-	fit := memdb.NewFilterIterator(result, utils.FilterAttributesQuery(tenantID, filter))
+	scan := &cancelableResultIterator{ResultIterator: result, ctx: ctx}
+	fit := memdb.NewFilterIterator(scan, utils.FilterAttributesQuery(tenantID, filter))
 	obj := fit.Next()
+	if scan.err != nil {
+		return nil, scan.err
+	}
 	if obj != nil {
 		t, ok := obj.(storage.Attribute)
 		if !ok {
@@ -198,7 +225,12 @@ func (r *DataReader) QuerySingleAttribute(_ context.Context, tenantID string, fi
 }
 
 // QueryAttributes queries the database for attributes based on the provided filter.
-func (r *DataReader) QueryAttributes(_ context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.CursorPagination) (iterator *database.AttributeIterator, err error) {
+func (r *DataReader) QueryAttributes(ctx context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.CursorPagination) (iterator *database.AttributeIterator, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -225,13 +257,17 @@ func (r *DataReader) QueryAttributes(_ context.Context, tenantID string, filter 
 
 	// Filter the result iterator and add the attributes to the collection.
 	attr := make([]storage.Attribute, 0, 10)
-	fit := memdb.NewFilterIterator(result, utils.FilterAttributesQuery(tenantID, filter))
+	scan := &cancelableResultIterator{ResultIterator: result, ctx: ctx}
+	fit := memdb.NewFilterIterator(scan, utils.FilterAttributesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
 		t, ok := obj.(storage.Attribute)
 		if !ok {
 			return nil, errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
 		}
 		attr = append(attr, t)
+	}
+	if scan.err != nil {
+		return nil, scan.err
 	}
 
 	// Sort attributes based on the provided order field
@@ -271,7 +307,12 @@ func (r *DataReader) QueryAttributes(_ context.Context, tenantID string, filter 
 }
 
 // ReadAttributes reads attributes from the database taking into account the pagination.
-func (r *DataReader) ReadAttributes(_ context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.Pagination) (collection *database.AttributeCollection, ct database.EncodedContinuousToken, err error) {
+func (r *DataReader) ReadAttributes(ctx context.Context, tenantID string, filter *base.AttributeFilter, _ string, pagination database.Pagination) (collection *database.AttributeCollection, ct database.EncodedContinuousToken, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -300,13 +341,17 @@ func (r *DataReader) ReadAttributes(_ context.Context, tenantID string, filter *
 
 	// Filter the result iterator and add the attributes to the array.
 	attr := make([]storage.Attribute, 0, 10)
-	fit := memdb.NewFilterIterator(result, utils.FilterAttributesQuery(tenantID, filter))
+	scan := &cancelableResultIterator{ResultIterator: result, ctx: ctx}
+	fit := memdb.NewFilterIterator(scan, utils.FilterAttributesQuery(tenantID, filter))
 	for obj := fit.Next(); obj != nil; obj = fit.Next() {
 		a, ok := obj.(storage.Attribute)
 		if !ok {
 			return nil, database.NewNoopContinuousToken().Encode(), errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
 		}
 		attr = append(attr, a)
+	}
+	if scan.err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), scan.err
 	}
 
 	// Sort the attributes and append them to the collection.
@@ -328,7 +373,12 @@ func (r *DataReader) ReadAttributes(_ context.Context, tenantID string, filter *
 }
 
 // QueryUniqueSubjectReferences is a function that searches for unique subject references in a given database.
-func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID string, subjectReference *base.RelationReference, excluded []string, _ string, pagination database.Pagination) (ids []string, _ database.EncodedContinuousToken, err error) {
+func (r *DataReader) QueryUniqueSubjectReferences(ctx context.Context, tenantID string, subjectReference *base.RelationReference, excluded []string, _ string, pagination database.Pagination) (ids []string, _ database.EncodedContinuousToken, err error) {
+	// Stop before reading if the request was already cancelled.
+	if err = readCancelled(ctx); err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), err
+	}
+
 	txn := r.database.DB.Txn(false)
 	defer txn.Abort()
 
@@ -351,7 +401,8 @@ func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID st
 	var subjectIDs []string
 
 	// Filter the result iterator and add the tuples to the collection.
-	fit := memdb.NewFilterIterator(result, utils.FilterRelationTuplesQuery(tenantID, &base.TupleFilter{
+	scan := &cancelableResultIterator{ResultIterator: result, ctx: ctx}
+	fit := memdb.NewFilterIterator(scan, utils.FilterRelationTuplesQuery(tenantID, &base.TupleFilter{
 		Subject: &base.SubjectFilter{
 			Type:     subjectReference.GetType(),
 			Relation: subjectReference.GetRelation(),
@@ -363,6 +414,9 @@ func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID st
 			return nil, database.NewNoopContinuousToken().Encode(), errors.New(base.ErrorCode_ERROR_CODE_TYPE_CONVERSATION.String())
 		}
 		subjectIDs = append(subjectIDs, t.SubjectID)
+	}
+	if scan.err != nil {
+		return nil, database.NewNoopContinuousToken().Encode(), scan.err
 	}
 
 	// Sort the tuples and append them to the collection.
@@ -399,4 +453,33 @@ func (r *DataReader) QueryUniqueSubjectReferences(_ context.Context, tenantID st
 // HeadSnapshot - Reads the latest version of the snapshot from the repository.
 func (r *DataReader) HeadSnapshot(_ context.Context, _ string) (token.SnapToken, error) {
 	return snapshot.NewToken(time.Now()), nil
+}
+
+// readCancelled returns ERROR_CODE_CANCELLED once ctx is cancelled or past its deadline, the same
+// error the Postgres reader returns, and nil otherwise.
+func readCancelled(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return errors.New(base.ErrorCode_ERROR_CODE_CANCELLED.String())
+	}
+	return nil
+}
+
+// cancelableResultIterator wraps a memdb result iterator and checks the context on every advance.
+// FilterIterator skips non-matching rows internally, so without this a cancel between two matches
+// goes unnoticed until the scan ends. On cancel it stops and records the error for the caller.
+type cancelableResultIterator struct {
+	memdb.ResultIterator
+	ctx context.Context
+	err error
+}
+
+func (it *cancelableResultIterator) Next() interface{} {
+	if it.err != nil {
+		return nil
+	}
+	if err := readCancelled(it.ctx); err != nil {
+		it.err = err
+		return nil
+	}
+	return it.ResultIterator.Next()
 }

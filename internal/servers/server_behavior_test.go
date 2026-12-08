@@ -222,7 +222,7 @@ func validPermissionCheckRequest() *v1.PermissionCheckRequest {
 func validPermissionExpandRequest() *v1.PermissionExpandRequest {
 	return &v1.PermissionExpandRequest{
 		TenantId:   "tenant-1",
-		Metadata:   &v1.PermissionExpandRequestMetadata{SchemaVersion: "schema-1", SnapToken: "snap-1"},
+		Metadata:   &v1.PermissionExpandRequestMetadata{SchemaVersion: "schema-1", SnapToken: "snap-1", Depth: 3},
 		Entity:     testEntity(),
 		Permission: "view",
 	}
@@ -644,5 +644,118 @@ func TestBundleServerValidationAndStorageErrors(t *testing.T) {
 	})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("expected not found status, got %v", status.Code(err))
+	}
+}
+
+func TestPermissionServerRejectsSelfReferentialContextualTuples(t *testing.T) {
+	selfReferential := &v1.Context{Tuples: []*v1.Tuple{{
+		Entity:   &v1.Entity{Type: "group", Id: "g1"},
+		Relation: "member",
+		Subject:  &v1.Subject{Type: "group", Id: "g1", Relation: "member"},
+	}}}
+
+	// Each call sends the given context through one handler and reports whether the invoker ran.
+	handlers := []struct {
+		name string
+		call func(server *PermissionServer, invoker *fakePermissionInvoker, c *v1.Context) (bool, error)
+	}{
+		{"Check", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			req := validPermissionCheckRequest()
+			req.Context = c
+			_, err := s.Check(context.Background(), req)
+			return i.checkReq != nil, err
+		}},
+		{"BulkCheck", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			_, err := s.BulkCheck(context.Background(), &v1.PermissionBulkCheckRequest{
+				TenantId: "tenant-1",
+				Context:  c,
+				Items: []*v1.PermissionBulkCheckRequestItem{{
+					Entity:     testEntity(),
+					Permission: "view",
+					Subject:    testSubject(),
+				}},
+			})
+			return i.checkReq != nil, err
+		}},
+		{"Expand", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			req := validPermissionExpandRequest()
+			req.Context = c
+			_, err := s.Expand(context.Background(), req)
+			return i.expandReq != nil, err
+		}},
+		{"LookupEntity", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			req := validPermissionLookupEntityRequest()
+			req.Context = c
+			_, err := s.LookupEntity(context.Background(), req)
+			return i.lookupEntityReq != nil, err
+		}},
+		{"LookupEntityStream", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			req := validPermissionLookupEntityRequest()
+			req.Context = c
+			err := s.LookupEntityStream(req, &fakeLookupEntityStreamServer{})
+			return i.lookupEntityReq != nil, err
+		}},
+		{"LookupSubject", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			req := validPermissionLookupSubjectRequest()
+			req.Context = c
+			_, err := s.LookupSubject(context.Background(), req)
+			return i.lookupSubjectReq != nil, err
+		}},
+		{"SubjectPermission", func(s *PermissionServer, i *fakePermissionInvoker, c *v1.Context) (bool, error) {
+			req := validPermissionSubjectPermissionRequest()
+			req.Context = c
+			_, err := s.SubjectPermission(context.Background(), req)
+			return i.subjectPermissionReq != nil, err
+		}},
+	}
+
+	for _, h := range handlers {
+		t.Run(h.name+"/rejects self-reference", func(t *testing.T) {
+			invoker := &fakePermissionInvoker{}
+			invoked, err := h.call(NewPermissionServer(invoker), invoker, selfReferential)
+			if status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("expected InvalidArgument, got %v", err)
+			}
+			if !strings.Contains(err.Error(), v1.ErrorCode_ERROR_CODE_ENTITY_AND_SUBJECT_CANNOT_BE_EQUAL.String()) {
+				t.Fatalf("expected entity and subject error, got %v", err)
+			}
+			if invoked {
+				t.Fatal("invoker should not run for a rejected request")
+			}
+		})
+	}
+
+	// Only an exact entity#relation self-reference is rejected. These tuples look similar but are
+	// valid on their own; any cycle they form is left to the engines.
+	allowed := map[string]*v1.Tuple{
+		"subject without relation": {
+			Entity:   &v1.Entity{Type: "group", Id: "g1"},
+			Relation: "member",
+			Subject:  &v1.Subject{Type: "group", Id: "g1"},
+		},
+		"different subject relation": {
+			Entity:   &v1.Entity{Type: "group", Id: "g1"},
+			Relation: "member",
+			Subject:  &v1.Subject{Type: "group", Id: "g1", Relation: "admin"},
+		},
+		"different subject id": {
+			Entity:   &v1.Entity{Type: "group", Id: "g1"},
+			Relation: "member",
+			Subject:  &v1.Subject{Type: "group", Id: "g2", Relation: "member"},
+		},
+	}
+	for _, h := range handlers {
+		for name, tup := range allowed {
+			t.Run(h.name+"/allows "+name, func(t *testing.T) {
+				invoker := &fakePermissionInvoker{}
+				invoked, err := h.call(NewPermissionServer(invoker), invoker, &v1.Context{Tuples: []*v1.Tuple{tup}})
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if !invoked {
+					t.Fatal("expected the invoker to run")
+				}
+			})
+		}
 	}
 }
