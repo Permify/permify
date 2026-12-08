@@ -12,6 +12,8 @@ import (
 	"github.com/exaring/otelpgx"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -157,6 +159,10 @@ func newDB(writerUri, readerUri string, opts ...Option) (*Postgres, error) {
 		readConfig.ConnConfig.ConnectTimeout = pg.connectTimeout
 	}
 
+	// Keep connections alive when a query's context is canceled (see setContextWatcherHandler).
+	setContextWatcherHandler(writeConfig.ConnConfig)
+	setContextWatcherHandler(readConfig.ConnConfig)
+
 	writeConfig.ConnConfig.Tracer = otelpgx.NewTracer()
 	readConfig.ConnConfig.Tracer = otelpgx.NewTracer()
 
@@ -266,6 +272,28 @@ func setPlanCacheMode(config *pgx.ConnConfig) {
 	config.RuntimeParams["plan_cache_mode"] = planCacheMode
 	if planCacheMode == defaultMode {
 		slog.Warn("setPlanCacheMode", slog.String("mode", defaultMode))
+	}
+}
+
+const (
+	// _cancelRequestDelay is how long a canceled query may keep running before a cancel request is sent.
+	// Most queries finish well within it, so the connection is returned to the pool untouched.
+	_cancelRequestDelay = 20 * time.Millisecond
+	// _cancelDeadlineDelay is how long to wait for the server to honor the cancel before the connection is closed.
+	_cancelDeadlineDelay = 2 * time.Second
+)
+
+// setContextWatcherHandler replaces pgx's default handling of canceled contexts. The default sets an
+// immediate deadline on the socket, which closes the connection. The check engine cancels sibling
+// branches as soon as one of them resolves, so under load the pool would otherwise reconnect (TCP,
+// TLS, auth, new backend) for a large share of queries.
+func setContextWatcherHandler(config *pgx.ConnConfig) {
+	config.BuildContextWatcherHandler = func(conn *pgconn.PgConn) ctxwatch.Handler {
+		return &pgconn.CancelRequestContextWatcherHandler{
+			Conn:               conn,
+			CancelRequestDelay: _cancelRequestDelay,
+			DeadlineDelay:      _cancelDeadlineDelay,
+		}
 	}
 }
 
