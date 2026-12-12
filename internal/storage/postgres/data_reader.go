@@ -560,18 +560,10 @@ func (r *DataReader) HeadSnapshot(ctx context.Context, tenantID string) (token.S
 	var xid db.XID8
 	var snapshotValue string
 
-	// Build the query to find the highest transaction ID and snapshot associated with the tenant.
-	builder := r.database.Builder.Select("id", "snapshot").From(TransactionsTable).Where(squirrel.Eq{"tenant_id": tenantID}).OrderBy("id DESC").Limit(1)
-	query, args, err := builder.ToSql()
-	if err != nil {
-		return nil, utils.HandleError(ctx, span, err, base.ErrorCode_ERROR_CODE_SQL_BUILDER)
-	}
-
-	// TODO: To optimize this query, create the following index concurrently to avoid table locks:
-	// CREATE INDEX CONCURRENTLY idx_transactions_tenant_id_id ON transactions(tenant_id, id DESC);
-
-	// Execute the query and retrieve the highest transaction ID and snapshot.
-	err = r.database.ReadPool.QueryRow(ctx, query, args...).Scan(&xid, &snapshotValue)
+	// Retrieve the highest transaction ID and its snapshot, without the
+	// concurrent writes that have committed since it was taken (see
+	// HeadSnapshotTemplate), so their data is visible at the head.
+	err := r.database.ReadPool.QueryRow(ctx, utils.HeadSnapshotTemplate, tenantID).Scan(&xid, &snapshotValue)
 	if err != nil {
 		// If no rows are found, return a snapshot token with a value of 0.
 		if errors.Is(err, pgx.ErrNoRows) {
