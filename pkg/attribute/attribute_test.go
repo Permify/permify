@@ -296,6 +296,29 @@ var _ = Describe("attribute", func() {
 			}
 		})
 
+		It("Attribute keeps colons in string values", func() {
+			attr, err := Attribute("user:1$website|string:https://permify.co")
+			Expect(err).ShouldNot(HaveOccurred())
+			s := &base.StringValue{}
+			Expect(attr.GetValue().UnmarshalTo(s)).Should(Succeed())
+			Expect(s.GetData()).Should(Equal("https://permify.co"))
+
+			attr, err = Attribute("user:1$hosts|string[]:a:1,b:2")
+			Expect(err).ShouldNot(HaveOccurred())
+			sa := &base.StringArrayValue{}
+			Expect(attr.GetValue().UnmarshalTo(sa)).Should(Succeed())
+			Expect(sa.GetData()).Should(Equal([]string{"a:1", "b:2"}))
+
+			for _, target := range []string{
+				"user:1$created|string:2024-01-01T10:00:00Z",
+				"user:1$hosts|string[]:a:1,b:2",
+			} {
+				attr, err = Attribute(target)
+				Expect(err).ShouldNot(HaveOccurred())
+				Expect(ToString(attr)).Should(Equal(target))
+			}
+		})
+
 		It("EntityAndCallOrAttributeToString", func() {
 			tests := []struct {
 				entity          *base.Entity

@@ -42,7 +42,7 @@ func Attribute(attribute string) (*base.Attribute, error) {
 	}
 
 	// Splitting the attribute value part of the string by ":" delimiter
-	v := strings.Split(s[1], ":")
+	v := strings.SplitN(s[1], ":", 2)
 	if len(v) != 2 || v[0] == "" || v[1] == "" {
 		// The attribute value string should have exactly two parts
 		return nil, ErrInvalidAttribute
