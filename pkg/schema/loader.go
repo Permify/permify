@@ -107,6 +107,9 @@ func loadFromURL(inputURL string) (string, error) { // Load schema from URL
 		return "", err // Return error
 	} // Request succeeded
 	defer resp.Body.Close() // Ensure cleanup
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return "", fmt.Errorf("failed to load schema from URL: %s", resp.Status)
+	}
 	// Read the response body
 	body, err := io.ReadAll(resp.Body) // Read response
 	if err != nil {                    // Read failed

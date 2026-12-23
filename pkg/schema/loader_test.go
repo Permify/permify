@@ -1,5 +1,7 @@
 package schema // Schema package tests
 import (       // Package imports
+	"net/http"
+	"net/http/httptest"
 	"strings" // String utilities for test assertions
 	// Test frameworks
 	. "github.com/onsi/ginkgo/v2" // BDD test framework
@@ -176,6 +178,18 @@ var _ = Describe("Loader", func() { // Loader test suite
 		It("should return error for non-existent URL", func() {
 			_, err := loadFromURL("https://nonexistent-domain-12345.com/schema.txt")
 			Expect(err).Should(HaveOccurred())
+		})
+
+		It("should return error for non-2xx response", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "404: Not Found", http.StatusNotFound)
+			}))
+			defer server.Close()
+
+			loaded, err := loadFromURL(server.URL + "/schema.perm")
+			Expect(err).Should(HaveOccurred())
+			Expect(err.Error()).Should(ContainSubstring("failed to load schema from URL: 404 Not Found"))
+			Expect(loaded).Should(BeEmpty())
 		})
 	})
 
