@@ -652,11 +652,15 @@ func checkUnion(ctx context.Context, functions []CheckFunction, limit int) (*bas
 	// Run the CheckFunctions concurrently
 	clean := checkRun(cancelCtx, functions, decisionChan, limit)
 
-	// When the function returns, ensure to cancel the context and clean up the resources
+	// When the function returns, cancel the remaining CheckFunctions and clean up in the background.
+	// Canceled siblings may still be waiting for pgx to finish canceling their query, so the decision
+	// is returned without waiting for them.
 	defer func() {
 		cancel()
-		clean()
-		close(decisionChan)
+		go func() {
+			clean()
+			close(decisionChan)
+		}()
 	}()
 
 	// Iterate over the results of the CheckFunctions
@@ -703,11 +707,15 @@ func checkIntersection(ctx context.Context, functions []CheckFunction, limit int
 	// Run the CheckFunctions concurrently
 	clean := checkRun(cancelCtx, functions, decisionChan, limit)
 
-	// When the function returns, ensure to cancel the context and clean up the resources
+	// When the function returns, cancel the remaining CheckFunctions and clean up in the background.
+	// Canceled siblings may still be waiting for pgx to finish canceling their query, so the decision
+	// is returned without waiting for them.
 	defer func() {
 		cancel()
-		clean()
-		close(decisionChan)
+		go func() {
+			clean()
+			close(decisionChan)
+		}()
 	}()
 
 	// Iterate over the results of the CheckFunctions
@@ -767,13 +775,16 @@ func checkExclusion(ctx context.Context, functions []CheckFunction, limit int) (
 	// Run the remaining functions concurrently with a limit
 	clean := checkRun(cancelCtx, functions[1:], decisionChan, limit-1)
 
-	// Ensure that all resources are properly cleaned up when the function exits
+	// When the function exits, cancel the remaining CheckFunctions and clean up in the background
+	// so the decision is not delayed by siblings that are still being canceled.
 	defer func() {
 		cancel()
-		clean()
-		close(decisionChan)
-		wg.Wait()
-		close(leftDecisionChan)
+		go func() {
+			clean()
+			close(decisionChan)
+			wg.Wait()
+			close(leftDecisionChan)
+		}()
 	}()
 
 	// Process the result from the first function
