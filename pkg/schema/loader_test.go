@@ -188,7 +188,7 @@ var _ = Describe("Loader", func() { // Loader test suite
 
 			loaded, err := loadFromURL(server.URL + "/schema.perm")
 			Expect(err).Should(HaveOccurred())
-			Expect(err.Error()).Should(ContainSubstring("404"))
+			Expect(err.Error()).Should(ContainSubstring("failed to load schema from URL: 404 Not Found"))
 			Expect(loaded).Should(BeEmpty())
 		})
 	})
