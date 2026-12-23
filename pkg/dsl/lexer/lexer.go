@@ -69,7 +69,9 @@ func (l *Lexer) NextToken() (tok token.Token) {
 		l.newLine()
 		tok = token.New(positionInfo(l.linePosition, l.columnPosition), token.NEWLINE, l.ch)
 	case '\r':
-		l.newLine()
+		if l.peekChar() != '\n' {
+			l.newLine()
+		}
 		tok = token.New(positionInfo(l.linePosition, l.columnPosition), token.NEWLINE, l.ch)
 	case ';':
 		tok = token.New(positionInfo(l.linePosition, l.columnPosition), token.NEWLINE, l.ch)

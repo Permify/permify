@@ -1190,6 +1190,23 @@ rule test_rule(created_at time, started_at time) {
 		Expect(hasComparison).Should(BeTrue())
 	})
 
+	It("Case 13 - CRLF line endings count as a single line", func() {
+		l := NewLexer("entity a {}\r\nentity b {}\r\n\r\nentity c {}")
+
+		var lines []int
+		for {
+			tok := l.NextToken()
+			if tok.Type == token.EOF {
+				break
+			}
+			if tok.Type == token.ENTITY {
+				lines = append(lines, tok.PositionInfo.LinePosition)
+			}
+		}
+
+		Expect(lines).Should(Equal([]int{1, 2, 4}))
+	})
+
 	It("Case 11 - Unterminated string ending in a trailing backslash should not panic", func() {
 		// Regression test: a string literal that ends right after a backslash
 		// (no character left to escape) used to overshoot the input bounds
