@@ -19,7 +19,7 @@
     "axios": "^1.20.0",
     "js-yaml": "^4.3.1",
     "monaco-editor": "0.55.1",
-    "monaco-yaml": "^5.4.0",
+    "monaco-yaml": "^5.5.1",
     "nanoid": "^5.1.16",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
